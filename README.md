@@ -13,7 +13,7 @@ MetaLock собирает не статичный список предмето�
 
 ## Скачать
 
-Готовый `MetaLock.exe` — в разделе [Releases](../../releases/latest).
+Готовый `MetaLock.exe` — в разделе [Releases](https://github.com/nlv-collab/MetaLock/releases/latest).
 
 Программа не требует установки. Windows может показать предупреждение SmartScreen, потому что EXE не подписан цифровым сертификатом: выбери «Подробнее» → «Выполнить в любом случае».
 
