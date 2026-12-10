@@ -1,0 +1,1878 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+</head>
+<body>
+<title>Deadlock Контрбилд</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&family=Oswald:wght@500;600&display=swap">
+<style>
+/* Layout: draft board on the left (you + six enemies over one hero grid), the answer on the right; stacks to one column on a phone. */
+:root{
+  --bg:#0f1d1c; --surface:#16292a; --raised:#1d3536; --line:#2c4a49;
+  --fg:#ece5d2; --muted:#9bb0a9;
+  --you:#7fd9c3; --foe:#ee6f5b;
+  --weapon:#eaa53f; --vitality:#84c85c; --spirit:#b994f5;
+  --on-accent:#0f1d1c;
+  --display:"Oswald","Arial Narrow",Impact,sans-serif;
+  --body:"Jost","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#edf1ea; --surface:#f8faf5; --raised:#ffffff; --line:#cbd6cc;
+    --fg:#13211f; --muted:#51635d;
+    --you:#0c7663; --foe:#b53b2b;
+    --weapon:#a25f00; --vitality:#3a7a1b; --spirit:#6c43c2;
+    --on-accent:#ffffff;
+    color-scheme:light;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#edf1ea; --surface:#f8faf5; --raised:#ffffff; --line:#cbd6cc;
+  --fg:#13211f; --muted:#51635d;
+  --you:#0c7663; --foe:#b53b2b;
+  --weapon:#a25f00; --vitality:#3a7a1b; --spirit:#6c43c2;
+  --on-accent:#ffffff;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--bg); color:var(--fg); font-family:var(--body); font-size:16px; line-height:1.4;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+  padding-block:20px 48px;
+}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--you);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px}
+h1{font-family:var(--display);font-weight:600;font-size:28px;letter-spacing:.02em;text-transform:uppercase;margin:0;text-wrap:balance}
+header p{margin:0;color:var(--muted);font-size:15px}
+h2{font-family:var(--display);font-weight:500;font-size:17px;letter-spacing:.06em;text-transform:uppercase;margin:0}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+@media (min-width:900px){.cols{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+.col{display:flex;flex-direction:column;gap:14px;min-width:0}
+
+/* draft board */
+.board{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:12px}
+.side{display:flex;flex-direction:column;gap:6px}
+.label{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.slots{display:flex;flex-wrap:wrap;gap:6px}
+.slot{min-height:36px;padding:6px 10px;border-radius:4px;border:1px dashed var(--line);background:transparent;font-family:var(--display);font-size:15px;letter-spacing:.02em;display:flex;align-items:center;gap:6px}
+.slot.empty{color:var(--muted);font-family:var(--body);font-size:14px;cursor:default}
+.slot.you{border:1px solid var(--you);color:var(--you)}
+.slot.foe{border:1px solid var(--foe);color:var(--foe)}
+.slot .x{font-family:var(--body);font-size:14px;opacity:.75}
+.seg{display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.seg button{flex:1;min-height:40px;padding:6px 10px;border:0;background:transparent;color:var(--muted);font-size:14px;font-weight:500}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--raised);color:var(--fg)}
+.seg.mode button[aria-pressed="true"][data-mode="me"]{background:var(--you);color:var(--on-accent)}
+.seg.mode button[aria-pressed="true"][data-mode="foe"]{background:var(--foe);color:var(--on-accent)}
+.seg.path button[aria-pressed="true"]{background:var(--you);color:var(--on-accent)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row .seg{flex:1 1 220px}
+#q{flex:1 1 140px;min-width:0;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+#q::placeholder{color:var(--muted)}
+.ghost{min-height:40px;padding:6px 12px;border:1px solid var(--line);border-radius:4px;background:transparent;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+@media (min-width:520px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.hero{position:relative;min-height:46px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:var(--raised);text-align:left;font-family:var(--display);font-size:15px;letter-spacing:.01em;line-height:1.15;display:flex;flex-direction:column;justify-content:space-between;gap:4px;overflow-wrap:anywhere}
+.hero .dots{display:flex;gap:3px}
+.dot{width:14px;height:4px;border-radius:1px;background:var(--line)}
+.dot.g{background:var(--weapon)} .dot.s{background:var(--spirit)}
+.hero.you{border-color:var(--you);box-shadow:inset 0 0 0 1px var(--you)}
+.hero.foe{border-color:var(--foe);box-shadow:inset 0 0 0 1px var(--foe)}
+.hero .badge{position:absolute;top:4px;right:5px;font-family:var(--body);font-size:11px;font-weight:600;letter-spacing:.05em}
+.hero.you .badge{color:var(--you)} .hero.foe .badge{color:var(--foe)}
+.hint{margin:0;font-size:13px;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.note{margin:0;padding:8px 10px;border:1px dashed var(--line);border-radius:4px;font-size:14px;color:var(--muted)}
+
+/* answer */
+.block{display:flex;flex-direction:column;gap:10px}
+.plan{background:var(--surface);border:1px solid var(--you);border-radius:6px;padding:12px}
+.plan .src{margin:0;font-size:15px}
+.plan .src b{font-weight:600;color:var(--you)}
+.plan .rec{margin:0;font-size:14px;color:var(--muted)}
+.patch{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.patch li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:baseline;font-size:14px}
+.patch .so{display:block;margin-top:2px;color:var(--fg);font-weight:500}
+.patch small{color:var(--muted);font-size:14px}
+.dir{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border-radius:3px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.dir.up{border-color:var(--vitality);color:var(--vitality)}
+.dir.down{border-color:var(--foe);color:var(--foe)}
+.split{display:flex;height:26px;border-radius:3px;overflow:hidden;border:1px solid var(--line);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.split div{display:flex;align-items:center;padding:0 8px;color:var(--on-accent);white-space:nowrap;overflow:hidden;min-width:0}
+.split .g{background:var(--weapon)} .split .s{background:var(--spirit);justify-content:flex-end}
+.chips{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.chips li{font-size:15px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:baseline}
+.lvl{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:3px;border:1px solid var(--foe);color:var(--foe);white-space:nowrap}
+.checks{list-style:none;margin:0;padding:0}
+.checks li{display:flex;gap:10px;align-items:baseline;margin:8px 0}
+.checks .lvl{flex:none;min-width:34px;text-align:center}
+.lvl.ok{border-color:var(--you);color:var(--you)}
+.lvl.hi{background:var(--foe);color:var(--on-accent)}
+.lvl.mid{border-color:var(--line,#999);color:var(--muted,#666)}
+.chips b{font-weight:600}
+.chips small{color:var(--muted);font-size:14px}
+.phase{display:flex;flex-direction:column;gap:6px}
+.phase-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.phase-head span{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.items{display:flex;flex-direction:column;gap:6px}
+.item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;width:100%;text-align:left;padding:9px 10px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
+.item.counter{border-color:var(--foe)}
+.sw{width:12px;height:12px;border-radius:2px;margin-top:5px}
+.sw.w{background:var(--weapon)} .sw.v{background:var(--vitality)} .sw.s{background:var(--spirit)}
+.item .nm{font-family:var(--display);font-size:17px;letter-spacing:.01em;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.tag{font-family:var(--body);font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;padding:1px 5px;border-radius:3px;border:1px solid var(--line);color:var(--muted)}
+.tag.c{border-color:var(--foe);color:var(--foe)}
+.tag.k{border-color:var(--you);color:var(--you)}
+.warnbox{border:2px solid var(--foe);padding:10px 12px;color:var(--fg);margin:0 0 10px}
+.tag.dmg{border-color:var(--weapon);color:var(--weapon)}
+.item .pn.sub{color:var(--fg)}
+.item .pn.alt{color:var(--you)}
+.tag.up{border-color:var(--vitality);color:var(--vitality)}
+.tag.down{border-color:var(--foe);color:var(--foe)}
+.item .why{display:block;font-size:14px;color:var(--muted);margin-top:2px}
+.item .why em{font-style:normal;color:var(--fg)}
+.item .pn{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.item .pr{font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap;text-align:right}
+.item .pr i{display:block;font-style:normal;font-size:12px}
+.item[aria-pressed="true"]{opacity:.5}
+.item[aria-pressed="true"] .nm span:first-child{text-decoration:line-through}
+.spare .item{background:transparent;border-style:dashed}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.primary{min-height:42px;padding:8px 14px;border:0;border-radius:4px;background:var(--you);color:var(--on-accent);font-weight:600;font-size:15px}
+.upd{border-top:1px solid var(--line);padding-top:14px}
+.upd form{display:flex;flex-direction:column;gap:6px}
+.upd .row input{flex:1 1 160px}
+.upd select,.upd input[type="password"],.opts-grid select{min-width:0;width:100%;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--fg)}
+.upd a{color:var(--you)}
+.opts{border-top:1px solid var(--line);padding-top:10px}
+.opts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media (min-width:620px){.opts-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;letter-spacing:.04em;color:var(--muted);min-width:0}
+.field.wide{grid-column:span 2}
+.lanebox{border:1px solid var(--line);border-radius:4px;padding:8px 10px;font-size:14px}
+.lanebox b{font-weight:600}
+.abil{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.abil .step{border:1px solid var(--line);border-radius:4px;padding:4px 7px;font-size:13px}
+.abil .step b{font-family:var(--display);font-size:14px;font-weight:500}
+.mreport{border:1px solid var(--you);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}
+.mreport .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;font-size:14px}
+@media (min-width:600px){.mreport .grid2{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.mreport .buy{font-size:13px;color:var(--muted)}
+.mreport .buy b{color:var(--fg);font-weight:500}
+.saved{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;padding:6px 0;border-bottom:1px solid var(--line)}
+.preview{border:1px solid var(--you);border-radius:6px;padding:12px}
+.release{border:1px solid var(--you);border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:7px;background:var(--surface)}
+.release[hidden]{display:none}
+.release-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;align-items:baseline}
+.release-head b{font-family:var(--display);font-size:17px;font-weight:500}
+.release pre{margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+.release a{color:var(--you)}
+.release .hint{margin:0}
+footer{font-size:13px;color:var(--muted);max-width:70ch}
+footer p{margin:0 0 6px}
+@media (prefers-reduced-motion:no-preference){.hero,.item{transition:border-color .12s, opacity .12s}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Deadlock Контрбилд</h1>
+    <p>Выбери себя и шестерых врагов. Основа билда — реальные покупки на высоких рангах, контра закрывает угрозы, не отнимая урон.</p>
+  </header>
+
+  <div class="cols">
+    <section class="col" aria-label="Драфт">
+      <div class="board">
+        <div class="side">
+          <span class="label">Ты</span>
+          <div class="slots" id="meSlot"></div>
+        </div>
+        <div class="side">
+          <span class="label">Враги <span id="foeCount">0/6</span></span>
+          <div class="slots" id="foeSlots"></div>
+        </div>
+        <div class="side opts">
+          <span class="label">Линия и стадия <span class="hint">— необязательно, но так совет точнее</span></span>
+          <div class="opts-grid">
+            <label class="field">Союзник на линии<select id="laneAlly"></select></label>
+            <label class="field">Соперник 1<select id="laneFoe1"></select></label>
+            <label class="field">Соперник 2<select id="laneFoe2"></select></label>
+            <label class="field">Главная угроза<select id="mainThreat"></select></label>
+            <label class="field wide">Стадия сейчас
+              <select id="stageSel">
+                <option value="0">Начало · 0–9 мин</option>
+                <option value="1">Середина · 9–20 мин</option>
+                <option value="2">Поздняя игра · 20–30 мин</option>
+                <option value="3">Финал · 30+ мин</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" id="laneState" role="status"></p>
+        </div>
+      </div>
+
+      <p class="note" id="exampleNote" hidden>Это пример матча. Нажми «Сбросить» и выбери своих героев.</p>
+
+      <div class="row">
+        <div class="seg mode" role="group" aria-label="Кого выбираешь">
+          <button type="button" id="mode-me" data-mode="me">Выбираю себя</button>
+          <button type="button" id="mode-foe" data-mode="foe">Выбираю врагов</button>
+        </div>
+      </div>
+      <div class="row">
+        <input id="q" type="search" placeholder="Поиск героя" autocomplete="off" aria-label="Поиск героя">
+        <button type="button" class="ghost" id="reset">Сбросить</button>
+      </div>
+      <div class="grid" id="grid"></div>
+      <p class="hint" id="hint" role="status"></p>
+      <div class="legend">
+        <span><i class="dot g"></i>бьёт пулями</span>
+        <span><i class="dot s"></i>бьёт духом</span>
+      </div>
+
+      <div class="block upd">
+        <h2>Данные</h2>
+        <p class="hint" id="updStatus" role="status">Подключаюсь к приложению.</p>
+        <p class="hint" id="dataState"></p>
+        <label class="label" for="band">Ранги для статистики</label>
+        <select id="band">
+          <option value="phantom">Phantom и выше</option>
+          <option value="ascendant">Ascendant и выше</option>
+          <option value="eternus">Только Eternus</option>
+        </select>
+        <label class="label" for="orKey">Ключ OpenRouter для разбора патчей</label>
+        <div class="row">
+          <input id="orKey" type="password" placeholder="sk-or-..." autocomplete="off">
+          <button class="ghost" id="saveKey" type="button">Сохранить ключ</button>
+        </div>
+        <p class="hint" id="keyState"></p>
+        <div class="actions"><button class="primary" id="updNow" type="button">Обновить сейчас</button></div>
+        <div class="actions"><button class="ghost" id="checkUpd" type="button">Проверить обновление приложения</button></div>
+        <p class="hint" id="appVer"></p>
+        <div class="release" id="releaseBox" hidden>
+          <div class="release-head"><b id="releaseTitle"></b><span class="hint" id="releaseDate"></span></div>
+          <pre id="releaseNotes"></pre>
+          <a id="releaseLink" href="#" target="_blank" rel="noopener">Открыть страницу обновления</a>
+        </div>
+        <div id="savedList"></div>
+        <div class="opts" style="margin-top:14px">
+          <span class="label">Разобрать матч <span class="hint">— по ID завершённой игры</span></span>
+          <div class="row">
+            <input id="matchId" type="text" inputmode="numeric" placeholder="ID матча" autocomplete="off" aria-label="ID матча">
+            <input id="matchAccount" type="text" inputmode="numeric" placeholder="Account ID (необязательно)" autocomplete="off" aria-label="Account ID игрока">
+          </div>
+          <div class="actions"><button class="ghost" id="matchBtn" type="button">Разобрать матч</button></div>
+          <p class="hint" id="matchState" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="col" id="answer" aria-label="Билд" aria-live="polite"></section>
+  </div>
+
+  <footer>
+    <p>Встроенные данные сверены по патчам от 30 октября и 4 ноября 2026. Новые патчи приложение находит само, а разбирает их бесплатная модель OpenRouter, если задан ключ. Её разбор может содержать ошибки, сверяй цифры по ссылке на патч.</p>
+    <p>Статистика берётся из открытого Deadlock API за последние 14 дней. Винрейт предмета сравнивается со средним по предметам той же цены у твоего героя, чтобы дорогие предметы не выглядели сильными только потому, что их покупают побеждающие.</p>
+    <p>Адаптивный маршрут строится по реальным последовательностям покупок на выбранных рангах. Отмеченные купленные предметы ограничивают выборку: приложение показывает, что чаще покупают дальше именно с твоим путём. Линия 2×2, прокачка способностей и разбор матча — отдельные подсказки; при малой выборке уверенность снижается явно.</p>
+    <p>Контра выбирается по одной на угрозу, заменяет flex-слот и не вытесняет ядро урона. Один враг становится поводом для контры, только если он выбран главной угрозой или стоит на твоей линии. Это наблюдательные данные, а не гарантия убийства или победы.</p>
+  </footer>
+</div>
+
+<script>
+/* ---------- data ---------- */
+// g/s: share of the hero's damage that is bullets / spirit (0-3); other fields are threat tags.
+// ps: build paths, recommended first. k = where the damage comes from, d = damage type the build leans on, c = core items, r = why this path.
+const H = [
+ {id:'abrams',n:'Abrams',g:1,s:1,heal:2,cc:2,mob:1,melee:1,tank:1,ps:[{n:'Ближний бой',k:'удары кулаком и Siphon Life',d:'melee',c:['melee_lifesteal','close_quarters','melee_charge','lifestrike','fortitude','crushing_fists','colossus']}]},
+ {id:'apollo',n:'Apollo',g:1,s:2,mob:2,burst:1,ps:[{n:'Дуэльное комбо',k:'Riposte и ульта Itani Lo Sahn',d:'spirit',c:['extra_spirit','mystic_burst','improved_spirit','tankbuster','superior_cooldown','boundless_spirit']}]},
+ {id:'baba',n:'Baba',g:2,s:2,heal:2,tank:1,chan:1,dot:1,ps:[{n:'Порча и варево',k:'Threadsap и Baba\'s Brew',d:'spirit',c:['extra_charge','mystic_burst','improved_spirit','spirit_lifesteal','superior_cooldown','escalating_exposure']}]},
+ {id:'bebop',n:'Bebop',g:1,s:3,cc:2,chan:1,parry:1,ps:[{n:'Бомбы',k:'Sticky Bomb после крюка',d:'spirit',c:['extra_spirit','mystic_burst','sprint_boots','improved_spirit','tankbuster','echo_shard','boundless_spirit']}]},
+ {id:'billy',n:'Billy',g:1,s:1,cc:1,melee:1,tank:1,ps:[{n:'Драка вплотную',k:'удары, Rising Ram и Blasted',d:'melee',c:['melee_lifesteal','close_quarters','melee_charge','lifestrike','fortitude','crushing_fists','colossus']}]},
+ {id:'calico',n:'Calico',g:1,s:2,heal:1,mob:2,melee:1,burst:1,ps:[{n:'Наскок',k:'Leaping Slash и удары вблизи',d:'spirit',c:['melee_lifesteal','spirit_strike','mystic_burst','improved_spirit','spirit_snatch','tankbuster','boundless_spirit']}]},
+ {id:'celeste',n:'Celeste',g:2,s:2,mob:2,ps:[
+   {n:'Способности',k:'Radiant Daggers и ульта Shining Wonder',d:'spirit',c:['extra_spirit','mystic_expansion','improved_spirit','greater_expansion','superior_cooldown','boundless_spirit']},
+   {n:'Оружие',k:'очереди из оружия между способностями',d:'gun',c:['rapid_rounds','ext_mag','swift_striker','bullet_lifesteal','tesla_bullets','lucky_shot'],r:'Запасной путь: ульту ослабили два патча подряд, оружие не трогали.'}]},
+ {id:'danny',n:'Deadman Danny',g:1,s:3,cc:1,mob:2,fly:1,burst:1,ps:[{n:'Ракеты с воздуха',k:'Strix Salvo и добивание Close The Deal',d:'spirit',c:['extra_spirit','mystic_burst','improved_spirit','tankbuster','superior_cooldown','boundless_spirit']}]},
+ {id:'doorman',n:'The Doorman',g:1,s:2,cc:2,lock:1,parry:1,ps:[{n:'Тележка',k:'Luggage Cart об стену и ульта Hotel Guest',d:'spirit',c:['mystic_burst','extra_charge','mystic_expansion','improved_spirit','tankbuster','superior_cooldown','boundless_spirit']}]},
+ {id:'drifter',n:'Drifter',g:2,s:1,heal:1,mob:2,melee:1,ps:[{n:'Охота на одиночек',k:'выстрелы в упор и удары по изолированной цели',d:'melee',c:['melee_lifesteal','close_quarters','stalker','bullet_lifesteal','point_blank','fortitude','crushing_fists']}]},
+ {id:'dynamo',n:'Dynamo',g:1,s:2,heal:2,cc:2,lock:1,chan:1,ps:[{n:'Ульта на команду',k:'Kinetic Pulse и Singularity',d:'spirit',c:['extra_charge','mystic_expansion','improved_spirit','greater_expansion','superior_cooldown','refresher']}]},
+ {id:'graves',n:'Graves',g:3,s:1,ps:[{n:'Оружие',k:'стрельба, пока призывы держат врага',d:'gun',c:['restorative_shot','rapid_rounds','swift_striker','toxic_bullets','tesla_bullets','lucky_shot']}]},
+ {id:'talon',n:'Grey Talon',g:1,s:3,cc:1,fly:1,burst:1,ps:[{n:'Charged Shot',k:'Charged Shot с дальней дистанции',d:'spirit',c:['extra_charge','mystic_burst','improved_spirit','enchanters_emblem','tankbuster','spirit_burn','boundless_spirit']}]},
+ {id:'haze',n:'Haze',g:3,s:0,cc:1,mob:1,allin:1,chan:1,ps:[{n:'Оружие',k:'стрельба со стаками Fixation и ульта Bullet Dance',d:'gun',c:['rapid_rounds','restorative_shot','swift_striker','bullet_lifesteal','burst_fire','ricochet','lucky_shot']}]},
+ {id:'holliday',n:'Holliday',g:2,s:2,cc:2,mob:2,lock:1,ps:[
+   {n:'Бочки',k:'Powder Keg и прыжки с Bounce Pad',d:'spirit',c:['extra_charge','mystic_burst','improved_spirit','rapid_recharge','tankbuster','boundless_spirit']},
+   {n:'Хедшоты',k:'выстрелы в голову из револьвера',d:'gun',c:['headshot_booster','restorative_shot','long_range','headhunter','crippling_headshot','glass_cannon'],r:'Работает, если уверенно попадаешь в голову. Crippling Headshot и Glass Cannon усилили 30.10.'}]},
+ {id:'infernus',n:'Infernus',g:2,s:2,heal:1,cc:1,mob:1,dot:1,ps:[
+   {n:'Поджог',k:'Napalm, Flame Dash и Concussive Combustion',d:'spirit',c:['extra_spirit','improved_spirit','spirit_lifesteal','mystic_vuln','superior_duration','escalating_exposure','boundless_spirit'],r:'Совет патча: Napalm и Concussive Combustion усилили именно через дух, Spirit Lifesteal тоже подняли.'},
+   {n:'Оружие',k:'стрельба, которая разгоняет Afterburn',d:'gun',c:['rapid_rounds','restorative_shot','swift_striker','bullet_lifesteal','toxic_bullets','ricochet']}]},
+ {id:'ivy',n:'Ivy',g:2,s:1,heal:1,cc:1,fly:1,ps:[
+   {n:'Оружие',k:'стрельба с большим магазином',d:'gun',c:['ext_mag','rapid_rounds','titanic_mag','swift_striker','tesla_bullets','lucky_shot']},
+   {n:'Kudzu Bomb',k:'Kudzu Bomb по площади',d:'spirit',c:['extra_charge','mystic_expansion','improved_spirit','mystic_slow','rapid_recharge','escalating_exposure']}]},
+ {id:'kelvin',n:'Kelvin',g:1,s:2,heal:2,cc:1,tank:1,lock:1,ps:[{n:'Заморозка',k:'Frost Grenade и Arctic Beam',d:'spirit',c:['extra_charge','extra_spirit','improved_spirit','superior_cooldown','rapid_recharge','boundless_spirit']}]},
+ {id:'geist',n:'Lady Geist',g:1,s:3,heal:2,burst:1,ps:[{n:'Essence Bomb',k:'Essence Bomb, 1-я способность',d:'spirit',c:['mystic_burst','mystic_expansion','extra_spirit','improved_spirit','spirit_lifesteal','tankbuster','boundless_spirit']}]},
+ {id:'lash',n:'Lash',g:1,s:3,cc:2,mob:2,lock:1,parry:1,burst:1,ps:[{n:'Ground Strike',k:'Ground Strike с высоты',d:'spirit',c:['mystic_burst','extra_charge','extra_stamina','improved_spirit','tankbuster','superior_cooldown','boundless_spirit']}]},
+ {id:'mcginnis',n:'McGinnis',g:2,s:2,heal:1,cc:1,chan:1,ps:[
+   {n:'Турели',k:'Mini Turret, несколько штук сразу',d:'spirit',c:['extra_charge','mystic_expansion','improved_spirit','mystic_vuln','rapid_recharge','escalating_exposure'],r:'Совет патча: турели теперь бьют крипов на 65% урона вместо 50%.'},
+   {n:'Оружие',k:'раскрученный пулемёт',d:'gun',c:['ext_mag','rapid_rounds','titanic_mag','bullet_lifesteal','tesla_bullets','lucky_shot']}]},
+ {id:'mina',n:'Mina',g:1,s:3,cc:1,mob:2,dot:1,burst:1,ps:[{n:'Укусы',k:'Rake и стаки Love Bites',d:'spirit',c:['extra_spirit','mystic_burst','improved_spirit','tankbuster','superior_cooldown','spirit_burn']}]},
+ {id:'mirage',n:'Mirage',g:2,s:2,heal:1,cc:1,mob:1,dot:1,ps:[{n:'Метки пулями',k:'стрельба, которая копит Djinn\'s Mark',d:'gun',c:['restorative_shot','rapid_rounds','mystic_vuln','swift_striker','toxic_bullets','escalating_exposure','spiritual_overflow']}]},
+ {id:'mo',n:'Mo & Krill',g:1,s:2,heal:1,cc:2,mob:1,tank:1,lock:1,chan:1,ps:[
+   {n:'Танк-инициатор',k:'Burrow под врагов и захват Combo',d:'spirit',c:['extra_health','mystic_burst','spirit_lifesteal','torment_pulse','fortitude','colossus'],r:'Совет патча: урон духом порезали, а здоровье от Combo и лечение от Scorn подняли.'},
+   {n:'Урон духом',k:'Scorn и Burrow',d:'spirit',c:['extra_spirit','mystic_burst','improved_spirit','tankbuster','superior_cooldown','boundless_spirit'],r:'Ослаблен 30.10: дух за буст 1,1 → 0,6 и −10% урона способностей.'}]},
+ {id:'harrow',n:'Nurse Harrow',g:2,s:1,heal:2,cc:2,lock:1,chan:1,dot:1,ps:[{n:'Лечащие выстрелы',k:'Healing Needles: твоё оружие лечит союзников',d:'gun',c:['ext_mag','restorative_shot','titanic_mag','healing_booster','improved_spirit','tesla_bullets','healing_tempo']}]},
+ {id:'paige',n:'Paige',g:1,s:3,cc:2,lock:1,ps:[{n:'Заклинания издалека',k:'способности с большой дальностью и радиусом',d:'spirit',c:['mystic_expansion','extra_charge','extra_spirit','improved_spirit','greater_expansion','superior_cooldown','boundless_spirit']}]},
+ {id:'paradox',n:'Paradox',g:2,s:2,cc:2,lock:1,burst:1,ps:[
+   {n:'Kinetic Carbine',k:'Kinetic Carbine, 3-я способность: один заряженный выстрел',d:'spirit',c:['mystic_burst','extra_spirit','improved_spirit','tankbuster','superior_cooldown','glass_cannon'],r:'Выстрел бьёт духом, а его сила растёт от урона оружия. Поэтому в ядре дух плюс Glass Cannon в конце.'},
+   {n:'Swap-инициатор',k:'ульта Paradoxical Swap и Pulse Grenade',d:'spirit',c:['mystic_burst','mystic_expansion','improved_spirit','superior_cooldown','tankbuster','refresher'],r:'Перезарядку Swap снизили со 110 до 95 с. Бери, если команде нужен тот, кто выдёргивает врага.'}]},
+ {id:'pocket',n:'Pocket',g:1,s:3,mob:2,dot:1,burst:1,ps:[{n:'Залп и проклятие',k:'Barrage и ульта Affliction',d:'spirit',c:['mystic_burst','extra_spirit','improved_spirit','tankbuster','superior_cooldown','spirit_burn']}]},
+ {id:'ratking',n:'Rat King',g:2,s:1,heal:1,cc:1,mob:1,tank:1,dot:1,ps:[{n:'Живучий фронт',k:'стрельба вблизи под барьером Royal Pestments',d:'gun',c:['extra_health','ext_mag','battle_vest','fortitude','spirit_resilience','juggernaut','colossus']}]},
+ {id:'rem',n:'Rem',g:1,s:2,cc:2,lock:1,ps:[{n:'Поддержка',k:'помощь союзникам и ульта Naptime',d:'spirit',c:['extra_charge','extra_spirit','improved_spirit','rapid_recharge','superior_cooldown','boundless_spirit']}]},
+ {id:'seven',n:'Seven',g:1,s:3,cc:1,chan:1,ps:[
+   {n:'Молнии',k:'Lightning Ball и ульта Storm Cloud',d:'spirit',c:['extra_spirit','mystic_vuln','improved_spirit','superior_duration','escalating_exposure','boundless_spirit']},
+   {n:'Оружие',k:'стрельба под Power Surge',d:'gun',c:['monster_rounds','rapid_rounds','swift_striker','bullet_lifesteal','tesla_bullets','ricochet']}]},
+ {id:'shiv',n:'Shiv',g:1,s:2,heal:1,mob:2,dot:1,ps:[{n:'Ножи',k:'Serrated Knives и Slice and Dice',d:'spirit',c:['extra_charge','restorative_shot','improved_spirit','spirit_lifesteal','superior_cooldown','escalating_exposure']}]},
+ {id:'silver',n:'Silver',g:2,s:1,heal:1,cc:1,mob:1,melee:1,tank:1,ps:[{n:'Оборотень',k:'форма волка и Go For The Throat',d:'melee',c:['melee_lifesteal','close_quarters','slowing_bullets','point_blank','fortitude','crushing_fists']}]},
+ {id:'sinclair',n:'Sinclair',g:1,s:3,cc:2,mob:1,ps:[{n:'Vexing Bolt',k:'Vexing Bolt по дуге',d:'spirit',c:['extra_charge','mystic_burst','improved_spirit','rapid_recharge','enchanters_emblem','boundless_spirit']}]},
+ {id:'solomon',n:'Solomon',g:1,s:2,cc:2,ps:[{n:'Фигуры',k:'Setup Bishop и ульта Develop Queen',d:'spirit',c:['extra_spirit','mystic_expansion','improved_spirit','mystic_slow','superior_cooldown','boundless_spirit']}]},
+ {id:'venator',n:'Venator',g:3,s:1,heal:1,cc:1,ps:[{n:'Арбалет',k:'точные выстрелы из арбалета',d:'gun',c:['restorative_shot','battle_vest','bullet_lifesteal','headhunter','silencer','crippling_headshot']}]},
+ {id:'victor',n:'Victor',g:1,s:3,heal:2,tank:1,ps:[{n:'Аура',k:'Aura of Suffering в гуще боя',d:'spirit',c:['extra_spirit','spirit_lifesteal','healing_booster','improved_spirit','fortitude','escalating_exposure','leech']}]},
+ {id:'vindicta',n:'Vindicta',g:3,s:1,cc:1,fly:1,dot:1,ps:[
+   {n:'Снайпер',k:'выстрелы издалека и ульта Assassinate',d:'gun',c:['headshot_booster','restorative_shot','long_range','sharpshooter','crippling_headshot','glass_cannon']},
+   {n:'Вороны',k:'Crow Familiar и Stake',d:'spirit',c:['extra_charge','extra_spirit','improved_spirit','rapid_recharge','tankbuster','boundless_spirit']}]},
+ {id:'violet',n:'Violet',g:2,s:2,cc:1,mob:2,chan:1,ps:[{n:'Наброски',k:'Still Life и усиленные пули Living Ink',d:'spirit',c:['extra_charge','extra_spirit','improved_spirit','rapid_recharge','superior_cooldown','spirit_burn']}]},
+ {id:'viscous',n:'Viscous',g:1,s:2,heal:1,cc:1,mob:1,tank:1,ps:[{n:'Брызги и кулак',k:'Splatter и Puddle Punch',d:'spirit',c:['mystic_expansion','mystic_burst','extra_charge','improved_spirit','tankbuster','boundless_spirit']}]},
+ {id:'vyper',n:'Vyper',g:3,s:1,cc:1,mob:1,allin:1,dot:1,ps:[{n:'Оружие в упор',k:'стрельба на ближней дистанции',d:'gun',c:['rapid_rounds','close_quarters','swift_striker','bullet_lifesteal','burst_fire','lucky_shot']}]},
+ {id:'warden',n:'Warden',g:2,s:1,heal:1,cc:2,tank:1,ps:[{n:'Оружие и Last Stand',k:'стрельба и ульта Last Stand в толпе',d:'gun',c:['ext_mag','quicksilver_reload','titanic_mag','battle_vest','fortitude','juggernaut']}]},
+ {id:'wraith',n:'Wraith',g:3,s:1,cc:1,mob:1,allin:1,lock:1,ps:[{n:'Оружие',k:'стрельба под Full Auto',d:'gun',c:['rapid_rounds','monster_rounds','quicksilver_reload','bullet_lifesteal','surge_of_power','lucky_shot']}]},
+ {id:'yamato',n:'Yamato',g:1,s:2,heal:1,mob:2,melee:1,burst:1,ps:[{n:'Power Slash',k:'заряженный Power Slash',d:'spirit',c:['spirit_strike','mystic_burst','extra_spirit','improved_spirit','spirit_snatch','tankbuster','boundless_spirit']}]}
+];
+const HB = Object.fromEntries(H.map(h=>[h.id,h]));
+
+// Hero changes in the two latest patches: [date, direction (1 buff, -1 nerf, 0 mixed), what changed, what it means for the build]
+const P = {
+ abrams:[['30.10',1,'Урон оружия +5%. Siphon Life T3: +18 → +22 урона в секунду.','Siphon Life до 3-го уровня теперь даёт больше.']],
+ apollo:[['30.10',1,'Riposte: отключение цели после удара эфесом 0,8 → 1,5 с.',''],['04.11',1,'Riposte ещё и обезоруживает цель. Itani Lo Sahn T3: +50% → +60% урона.','Комбо усиливают два патча подряд: все души в урон способностей.']],
+ baba:[['30.10',-1,'Threadsap держит украденный дух 16 с вместо 22. Baba\'s Brew тикает реже.',''],['04.11',-1,'Сопротивление духу и урон в ближнем бою ниже. Baba\'s Brew: множитель духа 0,15 → 0,13.','Ослаблена дважды, Radiant Regeneration тоже порезали: реген бери через Spirit Lifesteal.']],
+ billy:[['30.10',1,'Rising Ram T3: +15% макс. здоровья на 20 с (было +10% на 16 с). Blasted: перезарядка 27 → 25 с.','Rising Ram на 3-м уровне делает тебя заметно толще в драке.']],
+ calico:[['30.10',1,'Leaping Slash T3: +60 → +90 урона. Ava T3 длится 8 с вместо 6.','Leaping Slash на 3-м уровне стал главным ударом.']],
+ celeste:[['30.10',-1,'Shining Wonder: урон 140 → 125.',''],['04.11',-1,'Shining Wonder: перезарядка 160 → 170 с, замедление слабее. Radiant Daggers: дальность 30 → 25 м.','Ульту ослабили дважды: не строй весь билд вокруг неё.']],
+ danny:[['04.11',-1,'Close The Deal: бонус по целям ниже половины здоровья +75% → +55%. Strix Salvo: множитель духа −8%. Chimera Mk1 лечит меньше.','Добивать труднее: больше урона нужно внести до ульты.']],
+ doorman:[['30.10',1,'Luggage Cart T2: +75 → +90 урона об стену. T3: −15 → −18 с перезарядки.','Luggage Cart окупает очки навыков раньше.']],
+ drifter:[['30.10',1,'Урон оружия +3%. Bloodscent T3: +11% → +12% урона. Eternal Night T3 длится дольше.','']],
+ graves:[['30.10',-1,'Скорость бега 7 → 6,7. Урон пуль за буст −4%.','Поздняя стрельба чуть слабее, зато Toxic Bullets усилили до 40% антихила.']],
+ talon:[['30.10',1,'Charged Shot: −2 с задержки заряда теперь на T2, а не на T3.','Charged Shot набирает темп раньше, заряды окупаются быстрее.']],
+ infernus:[['30.10',1,'Napalm T2: вампиризм 15% → 20%. Concussive Combustion T3 получил множитель духа +0,4.','Усилен именно путь через дух.']],
+ kelvin:[['30.10',0,'Frozen Shelter: перезарядка 185 → 190 с, но T1 даёт −30 с, а T2 режет врагам скорострельность на 20%.','']],
+ geist:[['30.10',1,'Essence Bomb: множитель духа 1,22 → 1,35.','Каждая единица духа даёт бомбе больше. По матчам Phantom+ её винрейт вырос на 5,1 п.п. за 5 дней после 04.11.']],
+ lash:[['30.10',1,'Grapple T3: +4 м к скорости прыжка.','Выше взлёт, сильнее Ground Strike.']],
+ mcginnis:[['30.10',1,'Mini Turret: урон по крипам 50% → 65%. Здоровье за буст 9 → 10.','Турели быстрее чистят линию и лагеря.']],
+ mirage:[['30.10',0,'Traveler: каст 2 → 3 с. T2 даёт −65 с перезарядки вместо барьера.','']],
+ mo:[['30.10',-1,'Дух за буст 1,1 → 0,6. Урон духом всех способностей −10%. Урон пуль за буст +4%.',''],['04.11',1,'Scorn лечит от героев 1,3x. Burrow: радиус +0,5 м. Combo: +50 здоровья за убийство (было 40).','Урон порезали, живучесть подняли: путь танка сейчас сильнее.']],
+ harrow:[['30.10',-1,'Урон оружия −10%. Healing Needles: лечение за выстрел 25 → 22, множитель духа 0,2 → 0,24.',''],['04.11',1,'Урон пуль +8%. Страх от Lurking Terrors копится 1,75 с вместо 2.','Лечение сильнее зависит от духа: один предмет на дух окупается.']],
+ paige:[['30.10',0,'Базовый урон пуль 35 → 32, рост за буст 0,52 → 0,61.','']],
+ paradox:[['30.10',1,'Paradoxical Swap: перезарядка 110 → 95 с.','Ульта доступна чаще. Express Shot ослабили на 5%, а Glass Cannon подняли до +85% урона оружия.']],
+ ratking:[['30.10',-1,'Урон пуль −5%, рост −20%. Scrap Grenade: 70 → 60 урона. Rule, Ratannia!: подброс вдвое короче.',''],['04.11',1,'Патронов 24 → 26. Rule, Ratannia! T1 даёт −25 с перезарядки.','Урон вернули меньше, чем забрали: играй от живучести, Juggernaut как раз усилили.']],
+ seven:[['30.10',1,'Static Charge T3: стан 0,9 → 1,1 с.','']],
+ shiv:[['30.10',0,'Serrated Knives: урон с яростью 3,5% → 4% текущего здоровья. Альт-огонь −5% за буст.','Ножи сильнее бьют по толстым. Healbane лечит за убийство 170 вместо 275, как сустейн он хуже.']],
+ silver:[['30.10',1,'Реген 2,5 → 3. Go For The Throat теперь считает урон от Point Blank и Opening Rounds.','Point Blank прямо усиливает Go For The Throat, и замедление ему продлили.']],
+ solomon:[['30.10',0,'Оружие: базовый урон 30 → 25, хедшоты −20%. Setup Bishop: множитель духа клетки 0,64 → 0,85. Develop Queen 1,4 → 1,6. Rook Battery 1,3 → 0,9.','Оружие порезали, Bishop и Queen берут от духа больше: все души в дух.']],
+ venator:[['30.10',0,'Ira Domini: урон кола 115 → 95, рост за буст 3 → 3,6.','Ульта слабее в начале и сильнее поздно.']],
+ victor:[['30.10',1,'Aura of Suffering T3: +15% → +16% урона.','Spirit Lifesteal и Leech из его ядра усилили.']],
+ violet:[['30.10',-1,'Still Life: стан 1,0 → 0,9 с, реген слабее. Abstract Landscape: перезарядка 165 → 180 с.','']],
+ viscous:[['30.10',1,'Splatter T1: +36 → +45 урона. Рост урона альт-огня +5%.','']],
+ warden:[['30.10',1,'Alchemical Flask режет урон оружия на 30% (было 25%). Last Stand T2: +50 урона в секунду и −40 с перезарядки.','']],
+ wraith:[['30.10',-1,'Card Trick лечит 45 вместо 60. Project Mind: перезарядка 46 → 50 с.','Сустейна от карт меньше: Bullet Lifesteal, усиленный до 15%, закрывает дыру.']],
+ yamato:[['30.10',0,'Power Slash: множитель духа +6%. Flying Slash: дальность 26 → 23 м. Shadow Transformation: перезарядка 160 с.','Урон сместился в Power Slash.']]
+};
+const trend = id => (P[id]||[]).slice(-3).reduce((a,x)=>a+x[1],0);
+
+// c: shop tab (w weapon, v vitality, s spirit); t: tier; a: active item
+const I = {
+ restorative_shot:{n:'Restorative Shot',c:'w',t:1,d:'Урон оружия и периодическое лечение от попадания'},
+ rapid_rounds:{n:'Rapid Rounds',c:'w',t:1,d:'Скорострельность'},
+ hv_rounds:{n:'High-Velocity Rounds',c:'w',t:1,d:'Скорость пули и урон оружия'},
+ ext_mag:{n:'Extended Magazine',c:'w',t:1,d:'Больше патронов и урона оружия'},
+ monster_rounds:{n:'Monster Rounds',c:'w',t:1,d:'Урон по крипам, быстрее фарм'},
+ close_quarters:{n:'Close Quarters',c:'w',t:1,d:'Урон оружия вблизи'},
+ headshot_booster:{n:'Headshot Booster',c:'w',t:1,d:'Добавка урона к выстрелам в голову'},
+ swift_striker:{n:'Swift Striker',c:'w',t:2,d:'Больше скорострельности'},
+ titanic_mag:{n:'Titanic Magazine',c:'w',t:2,d:'Большой магазин и урон оружия'},
+ melee_charge:{n:'Melee Charge',c:'w',t:2,d:'Сильный удар бьёт дальше и больнее'},
+ stalker:{n:'Stalker',c:'w',t:2},
+ long_range:{n:'Long Range',c:'w',t:2,d:'Урон оружия на дальней дистанции'},
+ slowing_bullets:{n:'Slowing Bullets',c:'w',t:2,d:'Пули замедляют цель и укорачивают её рывки'},
+ burst_fire:{n:'Burst Fire',c:'w',t:3,d:'Всплеск скорострельности при попадании по герою'},
+ toxic_bullets:{n:'Toxic Bullets',c:'w',t:3,d:'Пули вешают кровотечение от макс. здоровья и режут лечение на 40%'},
+ tesla_bullets:{n:'Tesla Bullets',c:'w',t:3,d:'Пули бьют цепной молнией'},
+ sharpshooter:{n:'Sharpshooter',c:'w',t:3,d:'Урон на дальней дистанции'},
+ headhunter:{n:'Headhunter',c:'w',t:3,d:'Сильные выстрелы в голову'},
+ point_blank:{n:'Point Blank',c:'w',t:3,d:'Урон оружия в упор и замедление цели'},
+ armor_piercer:{n:'Armor Piercer',c:'w',t:4,d:'60% пуль игнорируют сопротивление пулям и барьеры'},
+ crippling_headshot:{n:'Crippling Headshot',c:'w',t:4,d:'Хедшоты режут сопротивления цели на 16% и лечение на 40%'},
+ glass_cannon:{n:'Glass Cannon',c:'w',t:4,d:'+85% урона оружия ценой здоровья'},
+ lucky_shot:{n:'Lucky Shot',c:'w',t:4,d:'Шанс на усиленный выстрел с замедлением'},
+ ricochet:{n:'Ricochet',c:'w',t:4,d:'Пули отскакивают в соседних врагов'},
+ silencer:{n:'Silencer',c:'w',t:4,d:'Пули накапливают немоту, цель наносит на 25% меньше урона духом'},
+ crushing_fists:{n:'Crushing Fists',c:'w',t:4,d:'Усиливает удары ближнего боя'},
+ spiritual_overflow:{n:'Spiritual Overflow',c:'w',t:4,d:'Стрельба по героям даёт скорострельность и силу духа'},
+ extra_health:{n:'Extra Health',c:'v',t:1,d:'Здоровье'},
+ extra_regen:{n:'Extra Regen',c:'v',t:1,d:'Реген здоровья на линии'},
+ extra_stamina:{n:'Extra Stamina',c:'v',t:1,d:'Ещё один рывок'},
+ melee_lifesteal:{n:'Melee Lifesteal',c:'v',t:1,d:'Удары ближнего боя лечат'},
+ rebuttal:{n:'Rebuttal',c:'v',t:1,d:'Парирование перезаряжается быстрее и лечит на заблокированный урон'},
+ sprint_boots:{n:'Sprint Boots',c:'v',t:1,d:'Скорость бега'},
+ battle_vest:{n:'Battle Vest',c:'v',t:2,d:'+18% сопротивления пулям и +22% урона оружия, пока здоровья много'},
+ bullet_lifesteal:{n:'Bullet Lifesteal',c:'v',t:2,d:'15% вампиризма от пуль и урон оружия'},
+ debuff_reducer:{n:'Debuff Reducer',c:'v',t:2,d:'Все дебаффы на тебе длятся на 25% меньше'},
+ enchanters_emblem:{n:"Enchanter's Emblem",c:'v',t:2,d:'+18% сопротивления духу и сила духа'},
+ healbane:{n:'Healbane',c:'v',t:2,d:'Твой урон духом режет лечение цели на 35% на 8 секунд'},
+ healing_booster:{n:'Healing Booster',c:'v',t:2,d:'Усиливает лечение'},
+ spirit_lifesteal:{n:'Spirit Lifesteal',c:'v',t:2,d:'15% вампиризма от способностей и сила духа'},
+ spirit_shielding:{n:'Spirit Shielding',c:'v',t:2,d:'+15% сопротивления духу и барьер при всплеске урона духом'},
+ weapon_shielding:{n:'Weapon Shielding',c:'v',t:2,d:'+18% сопротивления пулям и барьер при всплеске урона пулями'},
+ bullet_resilience:{n:'Bullet Resilience',c:'v',t:3,d:'+35% сопротивления пулям, ещё больше при низком здоровье'},
+ counterspell:{n:'Counterspell',c:'v',t:3,d:'Удачное парирование блокирует вражескую способность'},
+ dispel_magic:{n:'Dispel Magic',c:'v',t:3,a:1,d:'Снимает все обычные дебаффы, лечит и ускоряет'},
+ fortitude:{n:'Fortitude',c:'v',t:3,d:'Большой запас здоровья и реген вне боя'},
+ lifestrike:{n:'Lifestrike',c:'v',t:3,d:'Удар ближнего боя лечит и замедляет'},
+ metal_skin:{n:'Metal Skin',c:'v',t:3,a:1,d:'5 секунд неуязвимости к пулям'},
+ spirit_resilience:{n:'Spirit Resilience',c:'v',t:3,d:'+30% сопротивления духу, ещё больше при низком здоровье'},
+ stamina_mastery:{n:'Stamina Mastery',c:'v',t:3,d:'Больше выносливости'},
+ colossus:{n:'Colossus',c:'v',t:4,a:1,d:'На время делает тебя большим и живучим'},
+ indomitable:{n:'Indomitable',c:'v',t:4,d:'Сама снимает следующий стан, сон, немоту, корень или страх и даёт барьер'},
+ unstoppable:{n:'Unstoppable',c:'v',t:4,a:1,d:'5,5 секунды иммунитета к контролю, жать заранее'},
+ inhibitor:{n:'Inhibitor',c:'v',t:4,d:'Пули режут урон цели на 30% и лечение на 40%'},
+ juggernaut:{n:'Juggernaut',c:'v',t:4,d:'Кто стреляет в тебя, теряет 40% скорострельности; +15 регена'},
+ leech:{n:'Leech',c:'v',t:4,d:'30% вампиризма от пуль и от способностей'},
+ phantom_strike:{n:'Phantom Strike',c:'v',t:4,a:1,d:'Телепорт к врагу, сбивает на землю и обезоруживает'},
+ spellbreaker:{n:'Spellbreaker',c:'v',t:4,d:'Режет каждый крупный удар духом на 65%, плюс сопротивления'},
+ healing_tempo:{n:'Healing Tempo',c:'v',t:4,d:'Лечение союзников ускоряет тебя и их'},
+ extra_charge:{n:'Extra Charge',c:'s',t:1,d:'Дополнительный заряд способности'},
+ extra_spirit:{n:'Extra Spirit',c:'s',t:1,d:'Сила духа'},
+ mystic_burst:{n:'Mystic Burst',c:'s',t:1,d:'Добавка урона к сильному попаданию способностью'},
+ mystic_expansion:{n:'Mystic Expansion',c:'s',t:1,d:'Дальность и радиус одной способности'},
+ mystic_regen:{n:'Mystic Regeneration',c:'s',t:1,d:'Реген после урона способностями'},
+ spirit_strike:{n:'Spirit Strike',c:'s',t:1,d:'Удар ближнего боя бьёт духом и снижает сопротивление духу'},
+ improved_spirit:{n:'Improved Spirit',c:'s',t:2,d:'Много силы духа'},
+ mystic_vuln:{n:'Mystic Vulnerability',c:'s',t:2,d:'Твои способности снижают сопротивление духу у цели'},
+ mystic_slow:{n:'Mystic Slow',c:'s',t:2,d:'Твой урон духом замедляет цель на 24%'},
+ quicksilver_reload:{n:'Quicksilver Reload',c:'s',t:2,d:'Способность перезаряжает оружие'},
+ slowing_hex:{n:'Slowing Hex',c:'s',t:2,a:1,d:'Замедляет и на 3,5 секунды отключает рывки и мобильные способности'},
+ suppressor:{n:'Suppressor',c:'s',t:2,d:'Твой урон духом режет скорострельность цели на 28%'},
+ decay:{n:'Decay',c:'s',t:3,a:1,d:'Кровотечение на 12 секунд и минус 55% лечения одной цели'},
+ disarming_hex:{n:'Disarming Hex',c:'s',t:3,a:1,d:'Цель 4,25 секунды не может стрелять'},
+ greater_expansion:{n:'Greater Expansion',c:'s',t:3,d:'Большой радиус способности'},
+ knockdown:{n:'Knockdown',c:'s',t:3,a:1,d:'Через 2 секунды станит цель и роняет её на землю'},
+ rapid_recharge:{n:'Rapid Recharge',c:'s',t:3,d:'Заряды способностей восстанавливаются быстрее'},
+ spirit_snatch:{n:'Spirit Snatch',c:'s',t:3,d:'Удар ближнего боя крадёт силу духа'},
+ superior_cooldown:{n:'Superior Cooldown',c:'s',t:3,d:'Способности перезаряжаются быстрее'},
+ superior_duration:{n:'Superior Duration',c:'s',t:3,d:'Способности действуют дольше'},
+ surge_of_power:{n:'Surge of Power',c:'s',t:3,d:'Способность даёт всплеск скорострельности'},
+ tankbuster:{n:'Tankbuster',c:'s',t:3,d:'Сильное попадание способностью снимает ещё 7,5% текущего здоровья'},
+ torment_pulse:{n:'Torment Pulse',c:'s',t:3,d:'Периодический урон по врагам рядом и защита от ближнего боя'},
+ boundless_spirit:{n:'Boundless Spirit',c:'s',t:4,d:'Очень много силы духа'},
+ escalating_exposure:{n:'Escalating Exposure',c:'s',t:4,d:'Каждый удар духом усиливает следующий по той же цели'},
+ spirit_burn:{n:'Spirit Burn',c:'s',t:4,d:'Сильное комбо поджигает цель и режет её лечение на 70%'},
+ mystic_reverb:{n:'Mystic Reverb',c:'s',t:4,d:'Усиливает одну выбранную способность'},
+ echo_shard:{n:'Echo Shard',c:'s',t:4,a:1,d:'Сбрасывает перезарядку последней обычной способности'},
+ refresher:{n:'Refresher',c:'s',t:4,a:1,d:'Сбрасывает перезарядку всех способностей, включая ульту'}
+};
+// Item changes in the two latest patches: [direction, note]
+const PI = {
+ toxic_bullets:[1,'30.10: антихил 35% → 40%'],
+ armor_piercer:[1,'30.10: шанс 55% → 60%'],
+ glass_cannon:[1,'30.10: урон оружия 80% → 85%'],
+ crippling_headshot:[1,'30.10: антихил 35% → 40%'],
+ decay:[1,'30.10: антихил 50% → 55%'],
+ battle_vest:[1,'30.10: урон оружия 18% → 22%. По матчам Phantom+ после 04.11 винрейт с ним +4,5 п.п.'],
+ bullet_lifesteal:[1,'30.10: вампиризм 13% → 15%, урон оружия 6% → 10%'],
+ spirit_lifesteal:[1,'30.10: вампиризм 13% → 15%, дух 6 → 8. По матчам после 04.11 винрейт с ним +1,9 п.п.'],
+ bullet_resilience:[1,'30.10: сопротивление пулям 30% → 35%'],
+ juggernaut:[1,'30.10: реген +8 → +15'],
+ leech:[1,'30.10: вампиризм 28% → 30%'],
+ torment_pulse:[1,'30.10: защита от ближнего боя 18% → 22%'],
+ spiritual_overflow:[1,'30.10: дух 6 → 8'],
+ point_blank:[1,'30.10: замедление длится 2,5 с вместо 2'],
+ echo_shard:[1,'30.10: задержка после применения 0,5 → 0,2 с'],
+ mystic_burst:[1,'По матчам Phantom+ после 04.11 винрейт с ним +1,9 п.п.'],
+ monster_rounds:[1,'По матчам Phantom+ после 04.11 винрейт с ним +1,9 п.п.'],
+ hv_rounds:[-1,'30.10: скорость пули 60% → 45%'],
+ rebuttal:[-1,'30.10: ускорение парирования 1,75 → 1,25 с'],
+ healbane:[-1,'30.10: лечение за убийство 275 → 170. 04.11: несколько Healbane в команде складываются хуже'],
+ spirit_shielding:[-1,'30.10: сопротивление духу 18% → 15%'],
+ mystic_regen:[-1,'По матчам Phantom+ после 04.11 винрейт с ним −2,5 п.п.'],
+ healing_booster:[0,'30.10: реген вне боя +2, но обычный реген +3 убрали']
+};
+const PRICE = {1:800,2:1600,3:3200,4:6400};
+const TAB = {w:'Оружие',v:'Живучесть',s:'Дух'};
+// Generic filler per damage type, used only for slots the path core and counters leave empty.
+const BASE = {
+ gun:{lane:['restorative_shot','rapid_rounds','ext_mag','extra_regen','monster_rounds'],
+      mid:['swift_striker','bullet_lifesteal','burst_fire','fortitude','tesla_bullets','headhunter','titanic_mag','long_range'],
+      late:['glass_cannon','lucky_shot','leech','crippling_headshot']},
+ spirit:{lane:['extra_spirit','mystic_burst','extra_regen','extra_stamina','extra_charge'],
+      mid:['improved_spirit','spirit_lifesteal','mystic_vuln','superior_cooldown','tankbuster','fortitude','rapid_recharge','enchanters_emblem'],
+      late:['boundless_spirit','escalating_exposure','mystic_reverb','leech']},
+ melee:{lane:['melee_lifesteal','close_quarters','extra_stamina','spirit_strike','extra_health'],
+      mid:['melee_charge','bullet_lifesteal','lifestrike','fortitude','spirit_snatch','stamina_mastery','point_blank','spirit_resilience'],
+      late:['crushing_fists','colossus','leech','phantom_strike']}
+};
+const PHASES = [['lane','Линия','до 10 минуты'],['mid','Середина','10–20 минута'],['late','Поздняя игра','после 20 минуты']];
+const SIZE = {lane:4,mid:5,late:3};
+
+/* ---------- logic ---------- */
+const MINM = 100;        // меньше матчей с предметом: его общему винрейту не верим
+const MIN_HERO = 400;    // меньше матчей героя: основу из статистики не строим
+const META = .15;        // предмет покупают хотя бы в 15% игр героя: это мета
+const DROP = -4;         // винрейт ниже предметов той же цены на столько п.п. ...
+const DROP_N = 300;      // ... на стольких матчах: предмет убирается из билда
+// Сколько слотов в каждой стадии отдано урону. Контра их не занимает,
+// поэтому как бы ни был опасен состав врагов, герой продолжает наносить урон.
+const DMG = {lane:3,mid:3,late:2};
+const ALLOWED = {1:['lane','mid'],2:['lane','mid','late'],3:['mid','late'],4:['mid','late']};
+// Предметы во вкладках оружия и духа, которые сами урона не добавляют
+const UTILITY = new Set(['slowing_hex','knockdown','disarming_hex','suppressor','mystic_slow','silencer','quicksilver_reload','sprint_boots','extra_stamina']);
+const isDmg = id => !!I[id] && I[id].c!=='v' && !UTILITY.has(id);
+// Угрозы и предметы, которые их закрывают. Если угрозу уже закрывает предмет из основы,
+// отдельная контра не нужна. max: сколько предметов одной группы имеет смысл брать.
+const GROUPS = {
+ heal:{t:'Лечение врагов',ids:['healbane','spirit_burn','toxic_bullets','inhibitor','decay','crippling_headshot'],max:1},
+ cc:{t:'Станы и замедления',ids:['debuff_reducer'],max:1},
+ lock:{t:'Захват и контроль',ids:['indomitable','unstoppable'],max:1},
+ gunres:{t:'Урон пулями',ids:['weapon_shielding','battle_vest','bullet_resilience','metal_skin'],max:2},
+ spiritres:{t:'Урон духом',ids:['enchanters_emblem','spirit_shielding','spirit_resilience','spellbreaker'],max:2},
+ air:{t:'Полёты и ульты',ids:['knockdown'],max:1},
+ mob:{t:'Мобильность',ids:['slowing_hex'],max:1},
+ melee:{t:'Ближний бой',ids:['rebuttal'],max:1},
+ tank:{t:'Танки',ids:['tankbuster','escalating_exposure','toxic_bullets','armor_piercer'],max:2},
+ dot:{t:'Яды и метки',ids:['dispel_magic'],max:1},
+ carry:{t:'Стрелки',ids:['disarming_hex'],max:1},
+ parry:{t:'Захваты по кнопке',ids:['counterspell'],max:1},
+ fire:{t:'Стрельба врагов',ids:['suppressor'],max:1}
+};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function names(list){return list.map(h=>h.n).join(', ')}
+function analyze(foes){
+  const pick = k => foes.filter(h=>h[k]);
+  const sum = k => foes.reduce((a,h)=>a+(h[k]||0),0);
+  const gun = sum('g'), spirit = sum('s');
+  return {gun,spirit,share: gun+spirit ? gun/(gun+spirit) : .5,
+    heal:{sc:sum('heal'),who:pick('heal').sort((a,b)=>b.heal-a.heal)},
+    cc:{sc:sum('cc'),who:foes.filter(h=>(h.cc||0)>=2)},
+    mob:{sc:sum('mob'),who:foes.filter(h=>(h.mob||0)>=2)},
+    fly:pick('fly'),chan:pick('chan'),lock:pick('lock'),melee:pick('melee'),tank:pick('tank'),
+    dot:pick('dot'),burst:pick('burst'),allin:pick('allin'),parry:pick('parry'),
+    carry:foes.filter(h=>h.g===3)};
+}
+function threats(T,n){
+  const out=[]; const add=(hi,title,text)=>out.push({hi,title,text});
+  if(!n) return out;
+  if(T.heal.sc>=2) add(T.heal.sc>=4,'Лечение',names(T.heal.who));
+  if(T.cc.sc>=4) add(T.cc.sc>=7,'Контроль',names(T.cc.who) || 'у многих понемногу');
+  if(T.fly.length) add(T.fly.length>=2,'Летают',names(T.fly));
+  if(T.mob.sc>=5) add(T.mob.sc>=7,'Мобильные',names(T.mob.who));
+  if(T.allin.length) add(T.allin.length>=2,'Расстрел в упор',names(T.allin));
+  if(T.burst.length>=2) add(T.burst.length>=3,'Взрывной урон духом',names(T.burst));
+  if(T.tank.length>=2) add(T.tank.length>=3,'Танки',names(T.tank));
+  if(T.melee.length>=2) add(T.melee.length>=3,'Ближний бой',names(T.melee));
+  if(T.dot.length>=3) add(T.dot.length>=4,'Яды, метки, поджоги',names(T.dot));
+  if(T.chan.length>=2) add(false,'Ульты, которые можно сбить',names(T.chan));
+  return out;
+}
+const normFoe=s=>String(s).toLowerCase().replace(/^the\s+/,'').replace(/[^a-z0-9]/g,'');
+// Как предмет работает на твоём герое против выбранных врагов:
+// средняя разница винрейта с предметами той же цены, взвешенная по матчам.
+function matchup(st,id,foes){
+  const v=st&&st.items[id]; if(!v||!v.vs||!foes.length) return null;
+  let s=0,n=0; const who=[];
+  for(const h of foes){const r=v.vs[normFoe(h.n)]; if(r){s+=r[0]*r[1];n+=r[1];who.push([h.n,r[0]]);}}
+  return n>=60 ? {d:Math.round(s/n*10)/10,n,who} : null;
+}
+function statDelta(st,id){const v=st&&st.items[id]; return v&&v.matches>=MINM ? v.delta : 0;}
+function counters(style,T,st,foes){
+  const c=[]; const add=(id,ph,pr,why,g)=>{
+    if(!I[id]) return;
+    const m=matchup(st,id,foes), v=st&&st.items[id];
+    let p=pr+(PI[id]?PI[id][0]*5:0)+clamp(statDelta(st,id),-6,6);
+    if(m) p+=clamp(m.d,-6,6)*2;
+    if(v&&v.share>=.08) p+=10;          // его и так покупают на этом герое
+    if(isDmg(id)) p+=8;                  // закрывает угрозу и даёт урон
+    c.push({id,ph,pr:p,why,g,m});
+  };
+  const hs=T.heal.sc;
+  if(hs>=2){
+    const pr=hs>=4?90:hs>=3?76:60, why='Режет лечение: '+names(T.heal.who);
+    if(style==='spirit'){add('healbane','lane',pr-10,why,'heal'); add('spirit_burn','late',pr-14,why,'heal');}
+    else if(style==='gun'){add('toxic_bullets','mid',pr,why,'heal'); if(hs>=4) add('inhibitor','late',pr-28,why,'heal');}
+    else add('decay','mid',pr,why,'heal');
+  }
+  const pct=Math.round(T.share*100);
+  if(T.gun+T.spirit>0){
+    if(T.share>=.58){
+      add(style==='spirit'?'weapon_shielding':'battle_vest','lane',T.share>=.7?82:70,pct+'% их урона идёт пулями','gunres');
+      if(T.share>=.68) add('bullet_resilience','mid',72,pct+'% их урона идёт пулями','gunres');
+      if(style==='spirit') add('suppressor','lane',48,'Твои способности замедляют их стрельбу','fire');
+    } else if(T.share<=.42){
+      add(style==='spirit'?'enchanters_emblem':'spirit_shielding','lane',T.share<=.3?82:70,(100-pct)+'% их урона идёт духом','spiritres');
+      if(T.share<=.32) add('spirit_resilience','mid',72,(100-pct)+'% их урона идёт духом','spiritres');
+      if(style==='gun') add('silencer','late',48,'Пулями отключаешь способности кастерам','spiritres');
+    }
+  }
+  if(T.allin.length && T.share>=.35) add('metal_skin','mid',62+8*(T.allin.length-1),'Переживаешь заход: '+names(T.allin),'gunres');
+  if(T.cc.sc>=4) add('debuff_reducer','lane',T.cc.sc>=7?85:T.cc.sc>=5?70:56,'Станы и замедления короче: '+(names(T.cc.who)||'контроль у многих'),'cc');
+  if(T.lock.length && T.cc.sc>=5){
+    add('indomitable','late',Math.min(80,62+6*T.lock.length),'Сама снимает захват: '+names(T.lock),'lock');
+    add('unstoppable','late',46,'Иммунитет к контролю по кнопке: '+names(T.lock),'lock');
+  }
+  if(T.fly.length) add('knockdown','mid',T.fly.length>=2?80:62,'Сбивает с воздуха: '+names(T.fly)+(T.chan.length?'. Прерывает ульты: '+names(T.chan):''),'air');
+  else if(T.chan.length>=2) add('knockdown','mid',56,'Прерывает ульты: '+names(T.chan),'air');
+  if(T.mob.sc>=5) add('slowing_hex','lane',T.mob.sc>=7?72:58,'Не даёт убежать и залететь: '+names(T.mob.who),'mob');
+  if(T.melee.length>=2) add('rebuttal','lane',T.melee.length>=3?70:56,'Парируй удары: '+names(T.melee),'melee');
+  if(T.tank.length>=2){
+    const pr=T.tank.length>=3?74:58, why='Пробивает толстых: '+names(T.tank);
+    if(style==='spirit'){add('tankbuster','mid',pr,why,'tank'); add('escalating_exposure','late',pr-10,why,'tank');}
+    else {add('toxic_bullets','mid',pr,why,'tank'); if(style==='gun') add('armor_piercer','late',pr-10,why,'tank');}
+  }
+  if(T.dot.length>=2) add('dispel_magic','mid',T.dot.length>=4?68:T.dot.length>=3?57:45,'Снимает яды и метки: '+names(T.dot),'dot');
+  if(T.burst.length>=2 && T.share<.6) add('spellbreaker','late',T.burst.length>=3?72:60,'Срезает комбо: '+names(T.burst),'spiritres');
+  if(T.carry.length>=2 && style!=='gun') add('disarming_hex','mid',52,'Отключает оружие: '+names(T.carry),'carry');
+  if(T.parry.length) add('counterspell','mid',44,'Парируй захват: '+names(T.parry)+'. Нужен тайминг','parry');
+  const m={};
+  for(const x of c){
+    if(m[x.id]){m[x.id].pr=Math.max(m[x.id].pr,x.pr)+8; if(!m[x.id].why.includes(x.why)) m[x.id].why+='. '+x.why;}
+    else m[x.id]={...x};
+  }
+  return Object.values(m).sort((a,b)=>b.pr-a.pr);
+}
+// Стадия, в которой предмет покупают: по среднему времени покупки на высоких рангах,
+// иначе по цене. Цена ограничивает стадию: 6400 на линии не бывает.
+function phaseOf(id,st){
+  const ok=ALLOWED[I[id].t], v=st&&st.items[id];
+  if(v&&v.buy){
+    const want=v.buy<600?'lane':v.buy<1260?'mid':'late';
+    if(ok.includes(want)) return want;
+    return want==='lane'?ok[0]:ok[ok.length-1];
+  }
+  return ok[0];
+}
+// Основа билда: что реально покупают на этом герое на высоких рангах.
+// Без статистики (нет сети или мало матчей) основа берётся из ручного пути героя.
+function candidates(path,foes,st){
+  const out=[], dmgCat=path.d==='spirit'?'s':'w';
+  const metaOk=st&&st.hero&&st.hero.matches>=MIN_HERO;
+  const dropped=[];
+  if(metaOk){
+    for(const [id,v] of Object.entries(st.items)){
+      if(!I[id]) continue;
+      const buff=PI[id]&&PI[id][0]>0;
+      const strong=v.matches>=MINM&&v.delta>=2.5&&v.share>=.05;
+      let kind=null;
+      if(v.share>=META) kind='meta';
+      else if(buff&&v.share>=.03) kind='patch';     // усилили в патче, его только начинают брать
+      else if(strong) kind='stat';
+      if(!kind) continue;
+      if(v.matches>=DROP_N&&v.delta<=DROP&&!buff){dropped.push(id);continue;}
+      const m=matchup(st,id,foes);
+      let sc=v.share*100+clamp(statDelta(st,id),-5,5)*2+(PI[id]?PI[id][0]*4:0)+(I[id].c===dmgCat?6:0);
+      if(m) sc+=clamp(m.d,-6,6)*1.5;
+      out.push({id,kind,sc,ph:phaseOf(id,st),why:I[id].d||'',m});
+    }
+  } else {
+    path.c.forEach((id,i)=>{ if(I[id]) out.push({id,kind:'core',sc:100-i*3,ph:phaseOf(id,null),why:I[id].d||''}); });
+    for(const ph of ['lane','mid','late']) (BASE[path.d]||BASE.spirit)[ph].forEach((id,i)=>{
+      if(I[id]&&!out.some(x=>x.id===id)) out.push({id,kind:'base',sc:40-i,ph:ALLOWED[I[id].t].includes(ph)?ph:phaseOf(id,null),why:I[id].d||''});
+    });
+  }
+  return {list:out.sort((a,b)=>b.sc-a.sc),meta:!!metaOk,dropped};
+}
+// Сколько врагов создают угрозу, которую закрывает предмет. Контра попадает в билд,
+// только если угроза идёт от двух и более героев.
+function threatCount(id,g,T,foes){
+  const gun=foes.filter(h=>(h.g||0)>(h.s||0)).length, spirit=foes.filter(h=>(h.s||0)>(h.g||0)).length;
+  const by={metal_skin:T.allin.length,spellbreaker:Math.max(T.burst.length,spirit),knockdown:Math.max(T.fly.length,T.chan.length)};
+  if(id in by) return by[id];
+  return ({heal:T.heal.who.length,cc:T.cc.who.length,lock:T.lock.length,gunres:gun,spiritres:spirit,air:T.fly.length,
+    mob:T.mob.who.length,melee:T.melee.length,tank:T.tank.length,dot:T.dot.length,carry:T.carry.length,parry:T.parry.length,fire:gun})[g]||0;
+}
+/* ---------- слияние билдов топ-игроков ----------
+   Оценка предмета = 100 x согласие топа + 4 x против твоих врагов + 2 x общий винрейт.
+   Согласие топа: доля веса билдов группы, в которых предмет есть (вес билда считает сервер:
+   место автора x свежесть x избранное). Главным остаётся согласие, статистика решает споры. */
+/* ---------- билд с высоких рангов + контра по чек-листу ----------
+   Основа: билд, с которым реально играют на высоких рангах (или эталонный билд про-игрока).
+   Ядро героя (предметы, которые на этих рангах покупают в 85%+ игр) и выносливость
+   не заменяются никогда. Контра занимает не больше 4 слотов и вытесняет предметы,
+   которые на этом герое покупают реже всего. */
+const CORE_SHARE = .85;     // предмет в 85%+ игр героя на высоких рангах: ядро
+const MAX_SWAPS = 4;        // контра занимает не больше 4 из 16 слотов
+const MIN_SURVIVE = 2;      // меньше предметов на выживание (без выносливости): билд «стеклянный»
+const KEEP_SHARE = .6;      // предметы, которые на герое берут в 60%+ игр, тоже не вытесняются
+const SLOTS = 12;           // в игре 12 слотов под предметы
+const SURVIVE_EXTRA = ['Ethereal Shift'];   // не живучесть по вкладке, но спасает от смерти
+const FIX = {               // что закрывает каждую проверку, по английским названиям
+  cc:['Dispel Magic','Reactive Barrier','Indomitable','Debuff Reducer'],
+  spirit:['Spellbreaker',"Diviner's Kevlar",'Spirit Resilience','Ethereal Shift','Enchanter\'s Emblem'],
+  gun:['Metal Skin','Bullet Resilience','Weapon Shielding','Battle Vest'],
+  heal:['Spirit Burn','Toxic Bullets','Crippling Headshot','Inhibitor','Decay','Healbane'],
+  mob:['Stamina Mastery','Extra Stamina','Enduring Speed','Sprint Boots'],
+};
+const nkey=s=>String(s).toLowerCase().replace(/^the\s+/,'').replace(/[^a-z0-9]/g,'');
+function idsOf(names){const want=new Set(names.map(nkey));return Object.keys(I).filter(id=>want.has(nkey(I[id].n)));}
+// предметы билда вместе с их компонентами: Stamina Mastery уже содержит Extra Stamina
+const PARTS_FALLBACK={'Stamina Mastery':['Extra Stamina'],'Improved Spirit':['Extra Spirit'],'Boundless Spirit':['Improved Spirit'],
+  'Greater Expansion':['Mystic Expansion'],'Transcendent Cooldown':['Superior Cooldown'],'Indomitable':['Reactive Barrier'],'Spirit Rend':['Spirit Shredder'],'Tankbuster':['Mystic Burst']};
+function partsOf(id,st){
+  if(st&&st.parts&&st.parts[id]) return st.parts[id];
+  const f=PARTS_FALLBACK[I[id]&&I[id].n]; return f?idsOf(f):[];
+}
+function withParts(ids,st){const out=new Set(),q=[...ids];while(q.length){const id=q.pop();if(out.has(id))continue;out.add(id);partsOf(id,st).forEach(p=>q.push(p));}return out;}
+function share(st,id){const v=st&&st.items[id];return v?v.share:0;}
+function coreOf(st){return new Set(Object.keys((st&&st.items)||{}).filter(id=>I[id]&&st.items[id].share>=CORE_SHARE));}
+// какие проверки нужны против этого состава
+const FRAGILE = new Set(['mina']);   // герои с очень низким здоровьем: заход в упор опасен даже от одного врага
+function needs(T,foes,me){
+  const n=[];
+  if(T.cc.who.length+T.lock.length>=2||T.lock.length>=2) n.push(['cc','Есть чем жить: контроль и захваты',names([...new Set([...T.cc.who,...T.lock])])]);
+  if(T.share<=.42||T.burst.length>=2) n.push(['spirit','Есть чем жить: урон духом',(100-Math.round(T.share*100))+'% их урона идёт духом'+(T.burst.length?', взрывной: '+names(T.burst):'')]);
+  if(T.share>=.58||T.allin.length>=2||(T.allin.length&&me&&FRAGILE.has(me.id))) n.push(['gun','Есть чем жить: урон пулями',Math.round(T.share*100)+'% их урона идёт пулями'+(T.allin.length?', заходят в упор: '+names(T.allin):'')]);
+  if(T.heal.who.length>=2) n.push(['heal','Есть антихил','лечение у '+names(T.heal.who)]);
+  return n;
+}
+function proBuild(me,foes,st,want){
+  const list=(st&&st.builds)||[]; if(!list.length) return null;
+  const core=coreOf(st), T=analyze(foes), N=needs(T,foes,me);
+  const mob=new Set(idsOf(FIX.mob));
+  const ranked=list.map((b,i)=>{
+    const all=new Set(), main=[];
+    b.cats.forEach(c=>c.items.forEach(x=>{all.add(x.id);if(!c.opt)main.push(x.id);}));
+    const inside=withParts(main,st);
+    const miss=[...core].filter(id=>!inside.has(id));
+    const ms=main.map(id=>matchup(st,id,foes)).filter(Boolean);
+    const fit=ms.length?ms.reduce((s,m)=>s+clamp(m.d,-6,6),0)/ms.length:0;
+    // оценка: винрейт билда к винрейту героя + совместимость с врагами − пропущенное ядро
+    const score=b.adj+.5*fit-1.5*miss.length-(main.some(id=>mob.has(id))?0:3);
+    return {b,i,fit,miss,score};
+  }).sort((a,b)=>b.score-a.score);
+  const pick=want!=null?ranked.find(r=>r.b.id===want)||ranked[0]:ranked[0], b=pick.b;
+  // рабочая копия основных категорий автора
+  const cats=b.cats.filter(c=>!c.opt).map(c=>({n:c.n,items:c.items.map(x=>({...x}))}));
+  const opt=[];b.cats.filter(c=>c.opt).forEach(c=>c.items.forEach(x=>opt.push(x.id)));
+  const slots=()=>cats.flatMap(c=>c.items);
+  const has=id=>slots().some(x=>x.id===id&&!x.out);
+  // к концу игры компоненты уходят в старшие предметы (Extra Spirit → Improved Spirit → Boundless Spirit)
+  const occupied=()=>{const f=slots().map(x=>x.swap?x.swap.id:x.id);
+    return f.filter(id=>!f.some(o=>o!==id&&withParts([o],st).has(id))).length;};
+  const surv=new Set(idsOf(SURVIVE_EXTRA));
+  const locked=id=>core.has(id)||mob.has(id)||share(st,id)>=KEEP_SHARE;
+  const extra={n:'Свободные слоты',items:[],added:true};
+  const changes=[];
+  // кого вытеснить: не ядро, не выносливость, ещё не заменённый; реже всего покупаемый на герое
+  const target=(id,avoid)=>{
+    const t=I[id].t;
+    // не вытесняем предмет дороже кандидата и не меняем предмет на выживание на что-то другое
+    const isSurv=i=>I[i].c==='v'||surv.has(i);
+    const pool=slots().filter(x=>!x.out&&!x.swap&&!locked(x.id)&&!(avoid&&avoid.has(x.id))&&I[x.id].t<=t&&t-I[x.id].t<=1
+      &&!(isSurv(x.id)&&!(isSurv(id)&&I[id].t>=I[x.id].t)));
+    pool.sort((a,c)=>(share(st,a.id)+.15*Math.abs(I[a.id].t-t))-(share(st,c.id)+.15*Math.abs(I[c.id].t-t)));
+    return pool[0]||null;
+  };
+  const value=id=>{const m=matchup(st,id,foes);return statDelta(st,id)+(m?1.5*m.d:0)+(opt.includes(id)?2:0)+share(st,id)*5;};
+  const put=(id,kind,why)=>{
+    // сначала свободные слоты: у многих авторов в основных категориях меньше 16 предметов
+    if(occupied()<SLOTS){
+      const x={id,add:true,swap:{id,kind,why,instead:null}};extra.items.push(x);
+      if(!cats.includes(extra)) cats.push(extra);
+      changes.push({id,kind,why,instead:null});return true;
+    }
+    const tg=target(id, new Set(changes.map(c=>c.id)));
+    if(!tg) return false;
+    tg.out=true; tg.swap={id,kind,why,instead:tg.id};
+    changes.push({id,kind,why,instead:tg.id});return true;
+  };
+  // 1. пропущенное ядро возвращается в билд (в лимит контры не входит)
+  pick.miss.forEach(id=>put(id,'core','На высоких рангах его покупают в '+Math.round(share(st,id)*100)+'% игр, а в билде автора его нет'));
+  // 2. проверки чек-листа: по одной контре на непокрытую угрозу
+  const fixesFor=k=>idsOf(FIX[k]);
+  const checks=[];
+  let swaps=0;
+  const coveredBy=k=>fixesFor(k).find(id=>has(id)||changes.some(c=>c.id===id));
+  for(const [k,title,why] of N){
+    let by=coveredBy(k);
+    if(!by&&swaps<MAX_SWAPS){
+      const cand=fixesFor(k).filter(id=>!(statDelta(st,id)<=-2)&&!((matchup(st,id,foes)||{d:0}).d<0)).sort((a,c)=>value(c)-value(a));
+      for(const id of cand){ if(put(id,'counter',title.replace(/^.*: /,'Против: ')+' ('+why+')')){swaps++;by=id;break;} }
+    }
+    checks.push({title,why,ok:!!by,by});
+  }
+  // 3. «не стекло»: живучести (без выносливости) не меньше трёх
+  const finalIds=()=>slots().map(x=>x.swap?x.swap.id:x.id);
+  const vitN=()=>finalIds().filter(id=>(I[id].c==='v'||surv.has(id))&&!mob.has(id)).length;
+  if(vitN()<MIN_SURVIVE){
+    const cand=[...new Set([...opt,...FIX.cc.concat(FIX.spirit,FIX.gun).flatMap(n=>idsOf([n]))])]
+      .filter(id=>I[id]&&I[id].c==='v'&&!mob.has(id)&&!finalIds().includes(id)&&!(statDelta(st,id)<=-2)).sort((a,c)=>value(c)-value(a));
+    for(const id of cand){ if(vitN()>=MIN_SURVIVE||swaps>=MAX_SWAPS) break; if(put(id,'counter','Билду не хватает живучести')) swaps++; }
+  }
+  // 3б. оставшиеся свободные слоты: то, что на герое чаще всего покупают на высоких рангах
+  const fill=Object.keys((st&&st.items)||{})
+    .filter(id=>I[id]&&share(st,id)>=.25&&!withParts(finalIds(),st).has(id)&&statDelta(st,id)>-2&&!((matchup(st,id,foes)||{d:0}).d<=-2))
+    .sort((a,c)=>share(st,c)-share(st,a));
+  for(const id of fill){ if(occupied()>=SLOTS) break; if(withParts(finalIds(),st).has(id)) continue;
+    put(id,'meta','На высоких рангах его покупают в '+Math.round(share(st,id)*100)+'% игр на этом герое'); }
+  checks.push({title:'Не стекло',why:'на выживание '+vitN()+' из '+occupied()+' слотов к концу игры',ok:vitN()>=MIN_SURVIVE});
+  const mobBy=[...withParts(finalIds(),st)].find(id=>mob.has(id));
+  checks.push({title:'Есть мобильность',why:mobBy?'выносливость в билде':'в билде нет предметов на выносливость',ok:!!mobBy,by:mobBy});
+  // 4. запасная контра: угрозы от одного героя и вторые варианты
+  const used=new Set(finalIds());
+  const spare=(foes.length?counters(me.ps[0].d,T,st,foes):[])
+    .filter(c=>!used.has(c.id)&&!(statDelta(st,c.id)<=-2)&&!(c.m&&c.m.d<0))
+    .slice(0,5).map(c=>{const tg=target(c.id,new Set(changes.map(x=>x.id)));
+      return {...c,instead:tg?tg.id:null,single:threatCount(c.id,c.g,T,foes)<2};});
+  // для каждого предмета билда: чем его можно заменить (та же вкладка и цена)
+  const fin=new Set(finalIds()), threatOf={};
+  (foes.length?counters(me.ps[0].d,T,st,foes):[]).forEach(c=>{if(!threatOf[c.id])threatOf[c.id]=c.why.split(':')[0];});
+  N.forEach(([k,title])=>fixesFor(k).forEach(id=>{if(!threatOf[id])threatOf[id]=title.replace(/^Есть чем жить: /,'против: ').replace(/^Есть антихил$/,'антихил');}));
+  const pool=[...new Set([...opt,...Object.keys((st&&st.items)||{}),...Object.keys(threatOf)])]
+    .filter(id=>I[id]&&!fin.has(id)&&!(statDelta(st,id)<=-2)&&!((matchup(st,id,foes)||{d:0}).d<0)&&(share(st,id)>=.05||opt.includes(id)||threatOf[id]));
+  const alts={}, lockWhy={};
+  const coverOf={};   // какой проверке чек-листа служит предмет
+  N.forEach(([k,title])=>{const by=checks.find(c=>c.title===title);if(by&&by.by)coverOf[by.by]=k;});
+  for(const id of fin){
+    if(core.has(id)){lockWhy[id]='ядро героя';continue;}
+    if(mob.has(id)){lockWhy[id]='без него у героя не будет выносливости';continue;}
+    if(share(st,id)>=KEEP_SHARE){lockWhy[id]='на высоких рангах его берут в '+Math.round(share(st,id)*100)+'% игр';continue;}
+    const k=coverOf[id], same=k?new Set(fixesFor(k)):null;
+    const a=pool.filter(o=>(same?same.has(o):I[o].c===I[id].c)&&Math.abs(I[o].t-I[id].t)<=(same?1:0))
+      .sort((x,y)=>(value(y)+(threatOf[y]?3:0))-(value(x)+(threatOf[x]?3:0))).slice(0,2);
+    if(k&&!a.length){lockWhy[id]='единственное, что закрывает проверку «'+checks.find(c=>c.by===id).title+'»';continue;}
+    if(a.length) alts[id]=a.map(o=>({id:o,why:k?'тоже '+(threatOf[o]||'закрывает эту угрозу').toLowerCase().replace(/^тоже против/,'против'):threatOf[o]?threatOf[o].toLowerCase():share(st,o)>=.05?'берут в '+Math.round(share(st,o)*100)+'% игр':'есть у автора по ситуации'}));
+  }
+  // ---------- финал к 30-й минуте: 12 слотов ----------
+  // Каждый предмет улучшается до старшей версии, если она есть. Дешёвый предмет без улучшения
+  // продаётся ради предмета за 6 400. Против контроля Dispel Magic в финале меняется на Indomitable.
+  function finalPlan(){
+    const occ=(()=>{const f=finalIds();return f.filter(id=>!f.some(o=>o!==id&&withParts([o],st).has(id)));})();
+    const used=new Set(occ), plan=[];
+    const ok=id=>I[id]&&!used.has(id)&&statDelta(st,id)>-2&&!((matchup(st,id,foes)||{d:0}).d<0);
+    const upgradesOf=id=>Object.keys(I).filter(u=>u!==id&&partsOf(u,st).includes(id)&&ok(u)).sort((a,c)=>value(c)-value(a));
+    const cc=N.some(([k])=>k==='cc'), indo=idsOf(['Indomitable'])[0], dispel=idsOf(['Dispel Magic'])[0];
+    // на что менять проданный предмет: сначала та же вкладка (урон на урон, живучесть на живучесть)
+    const best4=(k,tab)=>{const pool=(k?fixesFor(k):[...new Set([...opt,...Object.keys((st&&st.items)||{})])]).filter(o=>ok(o)&&I[o].t===4);
+      const same=pool.filter(o=>I[o].c===tab);
+      return (same.length?same:pool).sort((a,c)=>value(c)-value(a))[0];};
+    for(const id of occ){
+      if(cc&&id===dispel&&indo&&!used.has(indo)){used.add(indo);plan.push({from:id,to:indo,kind:'swap',why:'к концу игры против контроля лучше Indomitable: он снимает захват сам, без нажатия'});continue;}
+      const up=I[id].t<4?upgradesOf(id)[0]:null;
+      if(up){used.add(up);plan.push({from:id,to:up,kind:'upgrade',why:'улучши'});continue;}
+      const k=coverOf[id];
+      if(I[id].t<=2&&!core.has(id)&&!mob.has(id)){
+        const to=best4(k,I[id].c);
+        if(to){used.add(to);plan.push({from:id,to,kind:'sell',why:k?'продай и купи то, что закрывает ту же угрозу':'продай ради предмета за 6 400'});continue;}
+      }
+      plan.push({from:id,to:id,kind:'keep'});
+    }
+    return plan;
+  }
+  return {T,pro:true,b,pick,ranked,core,cats,opt:opt.filter(id=>!used.has(id)),changes,checks,spare,swaps,alts,lockWhy,fin:finalPlan()};
+}
+/* ---------- формула MetaLock по живой статистике ----------
+   1. Ядро: предмет, который на этих рангах берут в 85%+ игр героя, всегда в билде.
+   2. Свободные слоты: оценка = 100 x доля покупок + 10 x польза (п.п.).
+      Польза: винрейт предмета против всех покупок героя на том же уровне душ,
+      сглажена на сервере (500 «нулевых» матчей), чтобы редкие предметы не выскакивали наверх.
+   3. Слотов урона столько, сколько в среднем у героя на высоких рангах. Контра их не трогает,
+      кроме контры, которая сама даёт урон.
+   4. Контра: угроза у 2+ врагов → лучший по оценке предмет против неё, если его польза
+      на этом герое не ниже −2 п.п. Не больше 4 контр.
+   5. Не стекло: против 3+ героев с бурстом или уроном духом стеклянные предметы не предлагаются. */
+const F_CORE=.85, F_GAIN_MIN=-2, F_MAX_CTR=4, F_GLASS_FOES=3, F_EARLY=.25;
+const F_GLASS=['Glass Cannon'];
+const F_UTIL=new Set(['Slowing Hex','Knockdown','Silence Wave','Disarming Hex','Suppressor','Quicksilver Reload','Sprint Boots',
+  'Extra Stamina','Slowing Bullets','Cold Front','Silencer','Mystic Slow']);
+const fDmg=id=>!!I[id]&&I[id].c!=='v'&&!F_UTIL.has(I[id].n);
+// угрозы: ключ, название, кто из врагов её создаёт, предметы против неё (по английским названиям)
+const F_THREATS=[
+ ['spirit','Урон духом',f=>(f.s||0)>=2,['Spirit Shielding','Spirit Resilience',"Diviner's Kevlar",'Spellbreaker',"Enchanter's Emblem"]],
+ ['gun','Урон пулями',f=>(f.g||0)>=2,['Battle Vest','Weapon Shielding','Bullet Resilience','Metal Skin','Plated Armor']],
+ ['cc','Контроль',f=>(f.cc||0)>=1||(f.lock||0)>=1,['Divine Barrier','Debuff Reducer','Dispel Magic','Reactive Barrier','Indomitable','Unstoppable']],
+ ['heal','Лечение',f=>(f.heal||0)>=1,['Healbane','Toxic Bullets','Spirit Burn','Crippling Headshot','Inhibitor','Decay']],
+ ['mob','Мобильность',f=>(f.mob||0)>=2,['Slowing Hex','Slowing Bullets','Knockdown']],
+ ['chan','Ульты и полёты, которые можно сбить',f=>(f.chan||0)>=1||(f.fly||0)>=1,['Knockdown','Silence Wave']],
+ ['dot','Яды и метки',f=>(f.dot||0)>=1,['Dispel Magic','Divine Barrier']],
+ ['melee','Ближний бой',f=>(f.melee||0)>=1,['Rebuttal']],
+ ['tank','Танки',f=>(f.tank||0)>=1,['Tankbuster','Escalating Exposure','Toxic Bullets','Armor Piercer']],
+];
+const F_PHASES=[['lane','Линия','до 9-й минуты'],['mid','Середина','9–20 минута'],['late','Поздняя игра','20–30 минута'],['final','Финал','после 30-й минуты']];
+const pctS=v=>Math.round(v*100)+'%';
+function formulaBuild(me,foes,st){
+  if(!st||!st.items||!st.hero||(st.hero.matches||0)<MIN_HERO) return null;
+  const V=id=>st.items[id];
+  const sc=id=>{const v=V(id);return v?(v.score!=null?v.score:100*v.share+10*(v.adj||0)):-999;};
+  const gain=id=>{const v=V(id);return v?(v.adj||0):0;};
+  const ids=Object.keys(st.items).filter(id=>I[id]);
+  // к концу игры остаётся в билде; предмет за 800 душ — только если его почти не продают
+  const kept=id=>V(id).sold<(I[id].t<=1?.3:.5);
+  const core=new Set(ids.filter(id=>V(id).share>=F_CORE));
+  const glass=new Set(idsOf(F_GLASS));
+  const glassFoes=foes.filter(f=>(f.burst||0)>=1||(f.s||0)>=2), noGlass=glassFoes.length>=F_GLASS_FOES;
+  const excluded=[];
+  let pool=ids.filter(kept);
+  if(noGlass) pool=pool.filter(id=>{if(!glass.has(id))return true;
+    excluded.push({id,why:'стеклянный предмет, а бурст или урон духом у '+glassFoes.length+' врагов ('+names(glassFoes)+')'});return false;});
+  // сколько слотов урона: как в среднем у героя на этих рангах
+  let dW=0,aW=0; pool.forEach(id=>{const w=V(id).share;aW+=w;if(fDmg(id))dW+=w;});
+  const dmgN=clamp(Math.round(SLOTS*dW/(aW||1)),3,9);
+  const fin=[];
+  const covered=()=>{const s=new Set();fin.forEach(x=>withParts([x.id],st).forEach(p=>s.add(p)));return s;};
+  const add=(id,kind,why,extra)=>{
+    // предмет, который входит в новый, освобождает слот
+    for(let i=fin.length-1;i>=0;i--) if(fin[i].id!==id&&withParts([id],st).has(fin[i].id)) fin.splice(i,1);
+    fin.push({id,kind,why,slot:fDmg(id)?'dmg':'flex',...(extra||{})});
+  };
+  const metaWhy=id=>'Оценка '+fmtN(sc(id))+': берут в '+pctS(V(id).share)+' игр, польза '+ppN(gain(id));
+  // 1. ядро
+  pool.filter(id=>core.has(id)).sort((a,b)=>sc(b)-sc(a)).forEach(id=>add(id,'core','На этих рангах его берут в '+pctS(V(id).share)+' игр: ядро не заменяется'));
+  const rest=pool.filter(id=>!core.has(id)).sort((a,b)=>sc(b)-sc(a));
+  // 2. урон, 3. остальные слоты, 4. добор, если предметов без урона не хватило
+  for(const id of rest){ if(fin.filter(x=>x.slot==='dmg').length>=dmgN) break; if(fDmg(id)&&!covered().has(id)) add(id,'meta',metaWhy(id)); }
+  for(const id of rest){ if(fin.length>=SLOTS) break; if(!fDmg(id)&&!covered().has(id)) add(id,'meta',metaWhy(id)); }
+  for(const id of rest){ if(fin.length>=SLOTS) break; if(!covered().has(id)) add(id,'meta',metaWhy(id)); }
+  // 5. контра
+  const threats=F_THREATS.map(([k,t,test,nm])=>({k,t,who:foes.filter(test),ids:idsOf(nm)}))
+    .filter(x=>x.who.length>=2).sort((a,b)=>b.who.length-a.who.length);
+  const blocked=[]; let nCtr=0;
+  // предметы на выносливость и то, что уже закрывает угрозу, контра не вытесняет
+  const stamina=new Set(idsOf(FIX.mob));
+  fin.forEach(x=>{if(stamina.has(x.id))x.lock='выносливость';});
+  for(const t of threats){const have=fin.find(x=>t.ids.includes(x.id));if(have){t.by=have.id;have.lock=have.lock||'закрывает угрозу';}}
+  for(const t of threats){
+    if(t.by) continue;
+    const have=fin.find(x=>t.ids.includes(x.id));   // могла закрыть контра, взятая под другую угрозу
+    if(have){t.by=have.id;continue;}
+    if(nCtr>=F_MAX_CTR){t.full=true;continue;}
+    const cand=t.ids.filter(id=>!fin.some(x=>x.id===id)&&!(noGlass&&glass.has(id)));
+    cand.filter(id=>V(id)&&gain(id)<F_GAIN_MIN).forEach(id=>{if(!blocked.some(b=>b.id===id))blocked.push({id,t:t.t,g:gain(id),n:V(id).matches});});
+    const ok=cand.filter(id=>gain(id)>=F_GAIN_MIN).sort((a,b)=>sc(b)-sc(a));
+    const id=ok[0]; if(!id) continue;
+    const why='Против: '+t.t.toLowerCase()+' ('+names(t.who)+')';
+    const victims=fin.filter(x=>x.kind!=='core'&&x.kind!=='counter'&&!x.lock&&(fDmg(id)||x.slot!=='dmg')).sort((a,b)=>sc(a.id)-sc(b.id));
+    if(fin.length<SLOTS) add(id,'counter',why);
+    else if(victims.length){const v=victims[0];fin.splice(fin.indexOf(v),1);add(id,'counter',why,{instead:v.id});}
+    else {t.alt=id;continue;}      // слотов без урона не осталось: предмет по ситуации
+    t.by=id;nCtr++;
+  }
+  // ранние предметы: их берут часто, но к концу игры продают или улучшают
+  const inFin=covered();
+  const early=ids.filter(id=>!kept(id)&&V(id).share>=F_EARLY&&!fin.some(x=>x.id===id))
+    .map(id=>({id,kind:core.has(id)?'core':'meta',sell:true,
+      why:'Берут в '+pctS(V(id).share)+' игр, к концу игры '+(inFin.has(id)?'улучшают':'продают')+' ('+pctS(V(id).sold)+')'}));
+  const phaseOfF=id=>{const v=V(id);const b=v&&v.buy?v.buy:[0,240,720,1260,1800][I[id].t];return b<540?'lane':b<1200?'mid':b<1800?'late':'final';};
+  const phases={lane:[],mid:[],late:[],final:[]};
+  [...early,...fin].forEach(x=>phases[phaseOfF(x.id)].push(x));
+  const buyT=id=>{const v=V(id);return v&&v.buy?v.buy:[0,240,720,1260,1800][I[id].t];};
+  Object.values(phases).forEach(l=>l.sort((a,b)=>buyT(a.id)-buyT(b.id)));
+  return {fin,early,phases,threats,blocked,excluded,dmgN,core,noGlass,glassFoes};
+}
+const fmtN=v=>Number(v).toFixed(1).replace('.',',');
+const ppN=v=>(v>0?'+':'')+fmtN(Math.round(v*10)/10)+' п.п.';
+function buildFor(me,path,foes,st){
+  const style=path.d, T=analyze(foes), C=candidates(path,foes,st);
+  const all=foes.length?counters(style,T,st,foes):[];
+  const ctr=Object.fromEntries(all.map(x=>[x.id,x]));
+  const phases={lane:[],mid:[],late:[]}, taken=new Set(), order=['lane','mid','late'];
+  const put=(x,ph)=>{phases[ph].push({...x,ph});taken.add(x.id);};
+  // Предмет основы ставится только в свою стадию (по времени покупки), а если там нет места,
+  // то позже, но не раньше. Без статистики времени покупки нет, поэтому можно и раньше.
+  const nextOk=(id,ph,test,strict)=>{const ok=ALLOWED[I[id].t], i=order.indexOf(ph);
+    const later=order.slice(i+1), earlier=order.slice(0,i).reverse();
+    const tryList=strict?[ph]:C.meta?[ph,...later]:[ph,...later,...earlier];
+    return tryList.find(p=>ok.includes(p)&&test(p));};
+  const dmgIn=ph=>phases[ph].filter(x=>x.slot==='dmg').length;
+  let actives=0; const actOk=id=>!I[id].a||actives<4;
+  const take=id=>{if(I[id].a)actives++;};
+  // 1. слоты урона: лучший урон из основы, предмет-контра с уроном идёт первым
+  const dmgList=C.list.filter(x=>isDmg(x.id)).map(x=>ctr[x.id]&&ctr[x.id].pr>=55?{...x,sc:x.sc+25,ctr:ctr[x.id]}:x).sort((a,b)=>b.sc-a.sc);
+  for(const x of dmgList){
+    if(taken.has(x.id)||!actOk(x.id)) continue;
+    const ph=nextOk(x.id,x.ph,p=>dmgIn(p)<DMG[p],C.meta);
+    if(!ph) continue;
+    take(x.id); put({id:x.id,kind:x.ctr?'counter':x.kind,slot:'dmg',why:x.ctr?x.ctr.why:x.why,dual:!!x.ctr,m:x.ctr?x.ctr.m:x.m},ph);
+  }
+  const free=ph=>SIZE[ph]-phases[ph].length;
+  // 1б. ядро героя (85%+ игр на высоких рангах) и выносливость ставятся до контры
+  const coreIds=[...coreOf(st)], mobIds=idsOf(FIX.mob);
+  for(const id of [...coreIds,...C.list.map(x=>x.id).filter(id=>mobIds.includes(id)).slice(0,1)]){
+    if(taken.has(id)||!I[id]||!actOk(id)) continue;
+    const ph=nextOk(id,phaseOf(id,st),p=>free(p)>0);
+    if(!ph) continue;
+    take(id); put({id,kind:'core',slot:isDmg(id)?'dmg':'flex',why:I[id].d||''},ph);
+  }
+  // 2. какие угрозы уже закрыты предметами основы
+  const covered={}, used={};
+  const mark=id=>{for(const [g,G] of Object.entries(GROUPS)) if(G.ids.includes(id)){used[g]=(used[g]||0)+1; if(!covered[g])covered[g]=id;}};
+  for(const ph of order) phases[ph].forEach(x=>mark(x.id));
+  // 3. контра в свободные слоты: по одной на угрозу, только если стоит слота
+  const spareC=[], skipped=[];
+  for(const x of all){
+    if(taken.has(x.id)) continue;
+    const G=GROUPS[x.g];
+    if(G&&(used[x.g]||0)>=G.max){ if(covered[x.g]&&x.pr>=55) skipped.push({id:x.id,by:covered[x.g],g:x.g}); continue; }
+    const bad=(x.m&&x.m.d<0)||(statDelta(st,x.id)<=-2), few=threatCount(x.id,x.g,T,foes)<2;
+    if(x.pr<60||bad||few||!actOk(x.id)){spareC.push(x);continue;}
+    const ok=ALLOWED[I[x.id].t], cph=ok.includes(x.ph)?x.ph:ok[0];
+    const ph=nextOk(x.id,cph,p=>free(p)>0);
+    if(!ph){spareC.push(x);continue;}
+    take(x.id); put({id:x.id,kind:'counter',slot:'flex',why:x.why,m:x.m},ph);
+    used[x.g]=(used[x.g]||0)+1;
+  }
+  // 4. остальные слоты: основа по убыванию важности
+  for(const x of C.list){
+    if(taken.has(x.id)||!actOk(x.id)) continue;
+    const ph=nextOk(x.id,x.ph,p=>free(p)>0,C.meta&&!isDmg(x.id));
+    if(!ph) continue;
+    take(x.id); put({id:x.id,kind:x.kind,slot:'flex',why:x.why,m:x.m},ph);
+  }
+  // 5. если основа кончилась: общие предметы по типу урона
+  for(const ph of order) for(const id of (BASE[style]||BASE.spirit)[ph]){
+    if(free(ph)<=0) break;
+    if(!I[id]||taken.has(id)||!actOk(id)) continue;
+    take(id); put({id,kind:'base',slot:'flex',why:I[id].d||''},ph);
+  }
+  // что контра заменила: лучший предмет основы этой стадии, который не поместился
+  const left=ph=>C.list.filter(x=>!taken.has(x.id)&&x.ph===ph&&!x.used);
+  for(const ph of order){
+    for(const x of phases[ph]) if(x.kind==='counter'&&x.slot==='flex'){const r=left(ph)[0]; if(r){x.instead=r.id;r.used=true;}}
+    phases[ph].sort((a,b)=>(I[a.id].t-I[b.id].t)||(a.slot===b.slot?0:a.slot==='dmg'?-1:1));
+  }
+  // запасная контра: чем заменить, если мешает именно этот враг (меняется предмет без урона)
+  const flexOf=ph=>phases[ph].filter(x=>x.slot==='flex'&&x.kind!=='counter').sort((a,b)=>(C.list.find(c=>c.id===a.id)||{sc:0}).sc-(C.list.find(c=>c.id===b.id)||{sc:0}).sc);
+  const spare=spareC.filter(x=>x.pr>=40&&!taken.has(x.id)&&!(x.m&&x.m.d<=-4)&&!(statDelta(st,x.id)<=DROP)).slice(0,5).map(x=>{
+    const ok=ALLOWED[I[x.id].t], ph=ok.includes(x.ph)?x.ph:ok[0], f=flexOf(ph)[0]||flexOf(ok[ok.length-1])[0];
+    return {...x,instead:f?f.id:null};
+  });
+  return {T,phases,spare,skipped,dropped:C.dropped,meta:C.meta};
+}
+
+/* ---------- page ---------- */
+if(typeof document!=='undefined'){
+  const $=id=>document.getElementById(id);
+  const S={me:null,foes:[],mode:'me',path:0,example:false,bought:new Set(),laneAlly:'',laneFoe1:'',laneFoe2:'',mainThreat:'',stage:0};
+  const KEY='dl-counterbuild-v1';
+  function save(){try{localStorage.setItem(KEY,JSON.stringify({me:S.me,foes:S.foes,path:S.path,bought:[...S.bought],
+    laneAlly:S.laneAlly,laneFoe1:S.laneFoe1,laneFoe2:S.laneFoe2,mainThreat:S.mainThreat,stage:S.stage}));}catch(e){}}
+  function load(){
+    let d=null;
+    try{d=JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){}
+    if(d && (d.me||(d.foes&&d.foes.length))){
+      S.me=HB[d.me]?d.me:null;S.foes=(d.foes||[]).filter(x=>HB[x]).slice(0,6);
+      S.path=(S.me && HB[S.me].ps[d.path])?Number(d.path)||0:0;S.mode=S.me?'foe':'me';
+      S.laneAlly=HB[d.laneAlly]?d.laneAlly:'';S.laneFoe1=HB[d.laneFoe1]?d.laneFoe1:'';
+      S.laneFoe2=HB[d.laneFoe2]?d.laneFoe2:'';S.mainThreat=HB[d.mainThreat]?d.mainThreat:'';
+      S.stage=Math.max(0,Math.min(3,Number(d.stage)||0));
+      S.bought=new Set((d.bought||[]).filter(id=>typeof id==='string'));
+      return;
+    }
+    S.me='paradox';S.foes=['abrams','victor','geist','haze','vindicta','lash'];S.path=0;S.mode='foe';S.example=true;
+  }
+  function touch(resetBought=true){S.example=false;if(resetBought)S.bought.clear();save();render();loadStats();scheduleFlow();scheduleLane();}
+  function setHint(t){$('hint').textContent=t||'';}
+  function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+  let STATS=null, CUR=null, statMsg='', FLOW=null, FLOW_HERO=null, LANE=null, ABIL=null, MATCH=null, UPD=null;
+  let flowTimer=0, flowSeq=0, laneTimer=0, laneSeq=0;
+  const fmt=v=>Number(v).toFixed(1).replace('.',',');
+  const normName=s=>String(s).toLowerCase().replace(/^the\s+/,'').replace(/[^a-z0-9]/g,'');
+  const dirLabel=k=>k>0?'усилен':k<0?'ослаблен':'изменён';
+  const dirCls=k=>k>0?' up':k<0?' down':'';
+
+  function renderBoard(){
+    const ms=$('meSlot');ms.textContent='';
+    if(S.me){const b=el('button','slot you');b.type='button';b.append(HB[S.me].n,el('span','x','×'));b.setAttribute('aria-label','Убрать себя: '+HB[S.me].n);
+      b.onclick=()=>{S.me=null;S.path=0;S.mode='me';touch();};ms.append(b);}
+    else ms.append(el('span','slot empty','Нажми на героя ниже'));
+    const fs=$('foeSlots');fs.textContent='';
+    S.foes.forEach(id=>{const b=el('button','slot foe');b.type='button';b.append(HB[id].n,el('span','x','×'));b.setAttribute('aria-label','Убрать врага: '+HB[id].n);
+      b.onclick=()=>{S.foes=S.foes.filter(x=>x!==id);touch();};fs.append(b);});
+    for(let i=S.foes.length;i<6;i++) fs.append(el('span','slot empty',String(i+1)));
+    $('foeCount').textContent=S.foes.length+'/6';
+    document.querySelectorAll('.mode button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===S.mode)));
+    $('exampleNote').hidden=!S.example;
+  }
+  function fillSelect(sel,entries,value,empty){
+    sel.textContent='';
+    const o=el('option',null,empty||'— не выбран —');o.value='';sel.append(o);
+    entries.forEach(([id,text])=>{const x=el('option',null,text);x.value=id;sel.append(x);});
+    sel.value=entries.some(x=>x[0]===value)?value:'';
+    sel.disabled=!entries.length;
+    return sel.value;
+  }
+  function renderChoices(){
+    if(S.laneAlly&&(S.laneAlly===S.me||S.foes.includes(S.laneAlly)))S.laneAlly='';
+    if(S.laneFoe1&&!S.foes.includes(S.laneFoe1))S.laneFoe1='';
+    if(S.laneFoe2&&!S.foes.includes(S.laneFoe2))S.laneFoe2='';
+    if(S.mainThreat&&!S.foes.includes(S.mainThreat))S.mainThreat='';
+    if(S.laneFoe2===S.laneFoe1)S.laneFoe2='';
+    const allies=H.filter(h=>h.id!==S.me&&!S.foes.includes(h.id)).map(h=>[h.id,h.n]);
+    const enemies=S.foes.map(id=>[id,HB[id].n]);
+    S.laneAlly=fillSelect($('laneAlly'),allies,S.laneAlly,'Без союзника · общая статистика');
+    S.laneFoe1=fillSelect($('laneFoe1'),enemies,S.laneFoe1,'Не выбран');
+    S.laneFoe2=fillSelect($('laneFoe2'),enemies.filter(x=>x[0]!==S.laneFoe1),S.laneFoe2,'Не выбран');
+    S.mainThreat=fillSelect($('mainThreat'),enemies,S.mainThreat,'Не выбрана');
+    $('stageSel').value=String(S.stage);
+  }
+  function renderGrid(){
+    const q=$('q').value.trim().toLowerCase(), g=$('grid');g.textContent='';
+    H.filter(h=>!q||h.n.toLowerCase().includes(q)).forEach(h=>{
+      const b=el('button','hero');b.type='button';
+      const mine=S.me===h.id, foe=S.foes.indexOf(h.id);
+      if(mine)b.classList.add('you'); if(foe>=0)b.classList.add('foe');
+      b.setAttribute('aria-pressed',String(mine||foe>=0));
+      b.append(el('span',null,h.n));
+      const d=el('span','dots');
+      if(h.g>=2)d.append(el('i','dot g')); if(h.s>=2)d.append(el('i','dot s'));
+      if(h.g<2&&h.s<2)d.append(el('i','dot'));
+      b.append(d);
+      if(mine)b.append(el('span','badge','ТЫ')); else if(foe>=0)b.append(el('span','badge','ВРАГ'));
+      b.onclick=()=>clickHero(h.id);
+      g.append(b);
+    });
+    if(!g.children.length) g.append(el('p','hint','Герой не найден.'));
+  }
+  function clickHero(id){
+    setHint('');
+    if(S.mode==='me'){
+      if(S.me===id){S.me=null;S.path=0;}
+      else{S.me=id;S.path=0;S.foes=S.foes.filter(x=>x!==id);S.mode='foe';}
+    }else{
+      if(S.me===id){setHint('Это твой герой. Чтобы сменить его, переключись на «Выбираю себя».');return;}
+      if(S.foes.includes(id)) S.foes=S.foes.filter(x=>x!==id);
+      else if(S.foes.length>=6){setHint('Уже выбрано 6 врагов. Убери кого-нибудь, чтобы добавить другого.');return;}
+      else S.foes.push(id);
+    }
+    touch();
+  }
+  function itemRow(x){
+    const it=I[x.id], pi=PI[x.id], b=el('button','item'+(x.kind==='counter'?' counter':''));b.type='button';
+    b.setAttribute('aria-pressed',String(S.bought.has(x.id)));
+    b.append(el('span','sw '+it.c));
+    const mid=el('span'), nm=el('span','nm');
+    nm.append(el('span',null,it.n));
+    const sv=CUR&&CUR.items[x.id];
+    if(x.slot==='dmg')nm.append(el('span','tag dmg','урон'));
+    if(x.kind==='counter')nm.append(el('span','tag c','контра'));
+    if(x.kind==='meta')nm.append(el('span','tag k','мета'+(sv?' '+Math.round(sv.share*100)+'%':'')));
+    if(x.kind==='core')nm.append(el('span','tag k','ядро'+(CUR&&CUR.items[x.id]?' '+Math.round(CUR.items[x.id].share*100)+'%':'')));
+    if(x.kind==='patch')nm.append(el('span','tag up','новое после патча'));
+    if(x.kind==='stat')nm.append(el('span','tag up','статистика'));
+    if(x.kind==='adaptive')nm.append(el('span','tag k',x.now?'сейчас':'следующий шаг'));
+    if(x.conf)nm.append(el('span','tag '+(x.conf==='high'?'up':x.conf==='mid'?'k':''),x.conf==='high'?'данных много':x.conf==='mid'?'средняя выборка':'мало данных'));
+    if(sv&&sv.matches>=MINM&&sv.delta<=-3&&x.kind!=='stat')nm.append(el('span','tag down','▼ статистика'));
+    if(x.sell)nm.append(el('span','tag','продать позже'));
+    if(it.a)nm.append(el('span','tag','кнопка'));
+    if(pi&&pi[0])nm.append(el('span','tag'+dirCls(pi[0]),pi[0]>0?'▲ патч':'▼ патч'));
+    mid.append(nm);
+    const why=el('span','why');
+    if(x.kind==='counter'){why.append(el('em',null,x.why)); if(it.d)why.append(' · '+it.d);}
+    else why.append(x.why||'');
+    mid.append(why);
+    if(x.instead&&I[x.instead])mid.append(el('span','pn sub','Вместо '+I[x.instead].n+(x.authorSwap?' из билда':'')+(isDmg(x.instead)?'':': он урона не даёт, урон билда не страдает')));
+    if(x.dual)mid.append(el('span','pn sub','Двойная польза: закрывает угрозу и даёт урон'));
+    if(x.locked)mid.append(el('span','pn','Не меняй: '+x.locked));
+    if(x.alt&&x.alt.length)mid.append(el('span','pn alt','Можно заменить на: '+x.alt.map(a=>I[a.id].n+' ('+a.why+')').join(', ')));
+    if(x.m&&(x.kind==='counter'||Math.abs(x.m.d)>=1.5))mid.append(el('span','pn','Против этих врагов: '+(x.m.d>0?'+':'')+fmt(x.m.d)+' п.п. к предметам той же цены ('+x.m.who.map(w=>w[0]+' '+(w[1]>0?'+':'')+fmt(w[1])).join(', ')+')'));
+    if(pi)mid.append(el('span','pn',pi[1]));
+    if(sv)mid.append(el('span','pn',CUR.label+': берут в '+Math.round(sv.share*100)+'% игр, польза '+(sv.delta>0?'+':'')+fmt(sv.delta)+' п.п. к покупкам на тех же душах'+(sv.score!=null?', оценка '+fmt(sv.score):'')+', '+sv.matches.toLocaleString('ru-RU')+' матчей'+(sv.matches<MINM?', мало для выводов':'')+(sv.buy?', покупают в среднем на '+Math.round(sv.buy/60)+'-й минуте':'')));
+    const pr=el('span','pr',PRICE[it.t].toLocaleString('ru-RU'));pr.append(el('i',null,TAB[it.c]));
+    b.append(mid,pr);
+    b.onclick=()=>{
+      if(S.bought.has(x.id))S.bought.delete(x.id);
+      else{S.bought.add(x.id);I[x.id].boughtCol=stageCol(x.id);}
+      save();renderAnswer();scheduleFlow();
+    };
+    return b;
+  }
+  function patchList(entries){
+    const ul=el('ul','patch');
+    entries.forEach(([date,k,text,so])=>{
+      const li=el('li');li.append(el('span','dir'+dirCls(k),date+' · '+dirLabel(k)));
+      const d=el('span');d.append(el('small',null,text)); if(so)d.append(el('span','so','Вывод: '+so));
+      li.append(d);ul.append(li);
+    });
+    return ul;
+  }
+  let VAR={hero:null,id:null};   // какой билд выбран вручную
+  const pp=v=>(v>0?'+':'')+fmt(Math.round(v*10)/10)+' п.п.';
+  function buildTitle(b){return '«'+(b.name||'без названия')+'»'+(b.pro?' ('+b.pro+')':'');}
+  function topPlan(pl,TB,me){
+    const b=TB.b, r=TB.pick, p=el('p','src');
+    p.append('Основа: билд ',el('b',null,buildTitle(b)),', ID ',el('b',null,String(b.id)),'.');
+    pl.append(p);
+    const stat=b.matches?'На рангах '+CUR.label+' с ним сыграно '+b.matches.toLocaleString('ru-RU')+' матчей'+(b.players?' ('+b.players.toLocaleString('ru-RU')+' игроков)':'')+', винрейт '+fmt(b.wr)+'%, это '+pp(b.adj)+' к среднему '+me.n+' с учётом объёма выборки.'
+      :'На рангах '+CUR.label+' с ним пока мало матчей, поэтому его оценка держится на совпадении с тем, что покупает топ.';
+    pl.append(el('p','rec',stat));
+    const why=[];
+    if(S.foes.length&&r.fit) why.push('предметы билда против твоих врагов в среднем '+pp(r.fit));
+    why.push(r.miss.length?'нет '+r.miss.map(id=>I[id].n).join(', ')+' из ядра, добавлено ниже':'всё ядро героя на месте');
+    pl.append(el('p','rec','Почему этот: лучшая оценка из '+TB.ranked.length+' проверенных билдов; '+why.join('; ')+'.'));
+    if(TB.ranked.length>1){
+      const seg=el('div','seg path');seg.setAttribute('role','group');seg.setAttribute('aria-label','Другие билды');
+      TB.ranked.slice(0,4).forEach((x,i)=>{const bt=el('button',null,(x.b.pro||x.b.name||('ID '+x.b.id)).slice(0,28)+(i===0?' · совет':''));bt.type='button';
+        bt.setAttribute('aria-pressed',String(x.b.id===b.id));bt.title='ID '+x.b.id+(x.b.matches?', '+x.b.matches+' матчей, '+fmt(x.b.wr)+'%':'');
+        bt.onclick=()=>{VAR={hero:S.me,id:x.b.id};renderAnswer();};seg.append(bt);});
+      pl.append(seg);
+    }
+    if(TB.core.size) pl.append(el('p','rec','Ядро '+me.n+' (на этих рангах покупают в 85%+ игр, не заменяется никогда): '+[...TB.core].map(id=>I[id].n).join(', ')+'.'));
+    const id=el('p','src');id.append('Как поставить в игре: браузер билдов, поиск по ID ',el('b',null,String(b.id)),'.'+(TB.changes.length?' Замены ниже сделай вручную.':''));
+    pl.append(id);
+  }
+  function renderChecks(A,TB){
+    if(!TB.checks.length) return;
+    const nb=el('div','block');nb.append(el('h2',null,'Проверка билда'));
+    const ul=el('ul','checks');
+    TB.checks.forEach(c=>{const li=el('li'),txt=el('span');txt.append(el('b',null,c.title+'. '),el('small',null,c.why+(c.by?' → '+I[c.by].n:'')+(c.ok?'':'. Свободного слота без урона не нашлось: реши сам по ситуации')));li.append(el('span','lvl'+(c.ok?' ok':' hi'),c.ok?'да':'нет'),txt);ul.append(li);});
+    nb.append(ul);A.append(nb);
+  }
+  function renderTopBuild(A,TB){
+    renderChecks(A,TB);
+    TB.cats.forEach(c=>{
+      const sec=el('div','phase'), head=el('div','phase-head');
+      const rows=c.items.map(x=>x.swap?{id:x.swap.id,kind:x.swap.kind==='core'?'core':x.swap.kind==='meta'?'meta':'counter',why:x.swap.why+(x.add?'. Ставь в свободный слот':''),instead:x.swap.instead,authorSwap:true}
+        :{id:x.id,kind:TB.core.has(x.id)?'core':'author',why:I[x.id].d||'',sell:x.sell,m:matchup(CUR,x.id,S.foes.map(i=>HB[i]))});
+      rows.forEach(r=>{r.alt=TB.alts[r.id];r.locked=TB.lockWhy[r.id];});
+      const sum=rows.reduce((s,x)=>s+PRICE[I[x.id].t],0), sw=c.items.filter(x=>x.swap).length;
+      head.append(el('h2',null,c.n||'Без названия'),el('span',null,rows.length+' предм. · '+sum.toLocaleString('ru-RU')+' душ'+(sw&&!c.added?' · замен '+sw:'')));
+      const ul=el('div','items');rows.forEach(x=>ul.append(itemRow(x)));
+      sec.append(head,ul);A.append(sec);
+    });
+    if(TB.fin&&TB.fin.length){
+      const sec=el('div','phase'), head=el('div','phase-head');
+      const sum=TB.fin.reduce((s,x)=>s+PRICE[I[x.to].t],0);
+      head.append(el('h2',null,'Финал к 30-й минуте'),el('span',null,TB.fin.length+' из 12 слотов · '+sum.toLocaleString('ru-RU')+' душ'));
+      const ul=el('div','items');
+      TB.fin.forEach(x=>ul.append(itemRow(x.kind==='keep'?{id:x.to,kind:TB.core.has(x.to)?'core':'author',why:I[x.to].d||''}
+        :{id:x.to,kind:x.kind==='swap'?'counter':'meta',why:(x.kind==='upgrade'?'Улучши '+I[x.from].n:x.kind==='sell'?'Продай '+I[x.from].n+': '+x.why:'Продай '+I[x.from].n+': '+x.why)+(x.kind!=='swap'&&I[x.to].d?' · '+I[x.to].d:'')})));
+      sec.append(head,ul);A.append(sec);
+    }
+    if(TB.opt.length){const nb=el('div','block');nb.append(el('h2',null,'По ситуации у автора'));
+      nb.append(el('p','rec',TB.opt.map(id=>I[id].n).join(', ')+'.'));A.append(nb);}
+    if(TB.spare.length){
+      const sec=el('div','phase spare'), head=el('div','phase-head');head.append(el('h2',null,'Если мешает конкретный враг'),el('span',null,'замена по ситуации'));
+      const ul=el('div','items');TB.spare.forEach(x=>ul.append(itemRow({id:x.id,kind:'counter',why:x.why+(x.single?'. Угроза только от одного героя, бери, если он реально мешает':''),instead:x.instead,m:x.m,authorSwap:true})));
+      sec.append(head,ul);A.append(sec);
+    }
+    A.append(el('p','hint','Категории и порядок — как у автора билда. Слотов 12: ранние предметы, которые входят в старшие, отдельного слота не занимают. «Ядро» и выносливость не заменяются. «Контра» — замена под твоих врагов, не больше 4: она вытесняет предмет, который на этом герое покупают реже всего. Нажми на предмет, чтобы отметить его купленным.'));
+  }
+  const REL={high:['ok','высокая'],mid:['mid','средняя'],low:['hi','низкая'],unknown:['hi','неизвестна']};
+  function formulaPlan(pl,F,me,foes){
+    const p=el('p','src');
+    p.append('Билд собран формулой по ',el('b',null,'реальным покупкам'),' на '+me.n+' игроков '+CUR.label+(CUR.window==='patch'?' после патча '+CUR.patch:' за '+CUR.days+' дней')+', '+CUR.hero.matches.toLocaleString('ru-RU')+' матчей, винрейт героя '+fmt(CUR.hero.wr)+'%.');
+    pl.append(p);
+    pl.append(el('p','rec','Ядро (берут в 85%+ игр) не заменяется. Остальные слоты: оценка = 100 × доля покупок + 10 × польза. Польза — насколько предмет выигрывает чаще, чем покупки на тех же душах. Слотов урона: '+F.dmgN+' из 12, как в среднем у героя на этих рангах.'));
+    const r=CUR.reliability;
+    if(r){const lv=REL[r.level]||REL.unknown;const box=el('ul','checks'),li=el('li'),t=el('span');
+      t.append(el('b',null,'Надёжность данных: '+lv[1]+'. '),el('small',null,r.text.charAt(0).toUpperCase()+r.text.slice(1)+(r.r!=null?' (совпадение половин периода r = '+fmt(r.r)+' по '+r.items+' предметам)':'')+'.'));
+      li.append(el('span','lvl'+(lv[0]?' '+lv[0]:''),lv[1]),t);box.append(li);pl.append(box);}
+    if(CUR.window==='days'&&CUR.patch_tried)pl.append(el('p','rec','После патча '+CUR.patch+' матчей на этом герое пока мало, поэтому взяты '+CUR.days+' дней.'));
+    if(CUR.fallback)pl.append(el('p','rec','На рангах «'+CUR.asked+'» мало матчей на этом герое, поэтому взяты '+CUR.label+'.'));
+  }
+  function renderMatchups(A,me,foes){
+    if(!foes.length||!CUR) return;
+    const nb=el('div','block');nb.append(el('h2',null,'Матчапы: '+me.n+' против врагов'));
+    if(CUR.matchups_error){nb.append(el('p','hint',CUR.matchups_error+'.'));A.append(nb);return;}
+    const mu=CUR.matchups||{}, ul=el('ul','chips');let s=0,n=0;
+    foes.forEach(h=>{const m=mu[normName(h.n)];const li=el('li'),d=el('span');
+      if(m){s+=m[0];n++;const diff=m[0]-CUR.hero.wr;
+        li.append(el('span','lvl'+(diff<=-3?' hi':diff>=3?' ok':' mid'),fmt(m[0])+'%'));d.append(el('b',null,h.n+': '),el('small',null,m[1].toLocaleString('ru-RU')+' матчей'+(m[1]<300?', мало для выводов':'')));}
+      else{li.append(el('span','lvl mid','—'));d.append(el('b',null,h.n+': '),el('small',null,'нет данных'));}
+      li.append(d);ul.append(li);});
+    nb.append(ul);
+    if(n)nb.append(el('p','hint','В среднем '+fmt(s/n)+'% против этого состава при общем винрейте героя '+fmt(CUR.hero.wr)+'%. Матчапы только для понимания игры, на билд не влияют.'));
+    A.append(nb);
+  }
+  function renderFormula(A,F,TB,skipPhases){
+    if(F.threats.length||F.noGlass){
+      const nb=el('div','block');nb.append(el('h2',null,'Проверка билда'));const ul=el('ul','checks');
+      F.threats.forEach(t=>{const li=el('li'),txt=el('span');
+        txt.append(el('b',null,t.t+': '),el('small',null,'у '+t.who.length+' врагов: '+names(t.who)+(t.by?' → '+I[t.by].n:t.alt?'. Свободного слота без урона не осталось: '+I[t.alt].n+' бери по ситуации вместо предмета без урона':t.full?'. Лимит в 4 контры исчерпан':'. Подходящего предмета нет или все отсеяны по пользе, реши по ситуации')));
+        li.append(el('span','lvl'+(t.by?' ok':' hi'),t.by?'да':'нет'),txt);ul.append(li);});
+      const li=el('li'),txt=el('span');
+      txt.append(el('b',null,'Не стекло: '),el('small',null,F.noGlass?'бурст или урон духом у '+F.glassFoes.length+' врагов: стеклянные предметы убраны':'стеклянные предметы допустимы: бурст или урон духом меньше чем у 3 врагов'));
+      li.append(el('span','lvl ok','да'),txt);ul.append(li);
+      nb.append(ul);A.append(nb);
+    }
+    if(!skipPhases) for(const [k,title,when] of F_PHASES){
+      const items=F.phases[k]; if(!items.length) continue;
+      const sec=el('div','phase'), head=el('div','phase-head');
+      const sum=items.reduce((s,x)=>s+PRICE[I[x.id].t],0);
+      head.append(el('h2',null,title),el('span',null,when+' · '+sum.toLocaleString('ru-RU')+' душ'));
+      const ul=el('div','items');items.forEach(x=>ul.append(itemRow(x)));
+      sec.append(head,ul);A.append(sec);
+    }
+    const nb=el('div','block');nb.append(el('h2',null,'Итог: 12 слотов к концу игры'));
+    nb.append(el('p','rec',F.fin.map(x=>I[x.id].n+(x.kind==='counter'?' (контра)':x.kind==='core'?' (ядро)':'')).join(', ')+'.'));A.append(nb);
+    const notes=[];
+    F.excluded.forEach(x=>notes.push(I[x.id].n+': '+x.why+'.'));
+    F.blocked.forEach(x=>notes.push(I[x.id].n+' (против: '+x.t.toLowerCase()+') не взят: на этом герое польза '+ppN(x.g)+' на '+x.n.toLocaleString('ru-RU')+' матчах, ниже порога −2 п.п.'));
+    if(notes.length){const b=el('div','block');b.append(el('h2',null,'Что не вошло и почему'));const ul=el('ul','chips');
+      notes.forEach(t=>{const li=el('li');li.append(el('span','lvl','нет'),el('small',null,t));ul.append(li);});b.append(ul);A.append(b);}
+    if(TB&&TB.b){const b=el('div','block');b.append(el('h2',null,'Для сравнения: билд игрока'));
+      b.append(el('p','rec',buildTitle(TB.b)+', ID '+TB.b.id+(TB.b.matches?': '+TB.b.matches.toLocaleString('ru-RU')+' матчей, винрейт '+fmt(TB.b.wr)+'%':'')+'. Винрейт билда во многом показывает, кто им играет, поэтому основа здесь — формула. В игре его можно найти в браузере билдов по ID.'));A.append(b);}
+    A.append(el('p','hint','«Ядро» берут в 85%+ игр, оно не меняется. «Мета» — предмет с высокой оценкой. «Контра» закрывает угрозу от 2+ врагов и вытесняет предмет с самой низкой оценкой без урона. «Продать позже» — ранний предмет, который к концу игры продают или улучшают. Нажми на предмет, чтобы отметить его купленным.'));
+  }
+  const STAGES=[
+    {title:'Начало · 0–9 мин',when:'приоритет линии'},
+    {title:'Середина · 9–20 мин',when:'ядро урона и первая контра'},
+    {title:'Поздняя игра · 20–30 мин',when:'сила героя и пересборка'},
+    {title:'Финал · 30+ мин',when:'максимум урона и точечные ответы'}
+  ];
+  const CONF_RU={high:'высокая',mid:'средняя',low:'низкая'};
+  function ensureFlowItem(n){
+    if(!n||!n.name)return null;
+    const k=normName(n.name);let id=BYNAME[k];
+    if(!id){id='x_'+k;I[id]={n:String(n.name),c:n.c||'w',t:n.t||1,a:n.a?1:0,d:n.d||''};BYNAME[k]=id;}
+    if(n.id)I[id].api_id=n.id;
+    if(n.t)I[id].t=n.t; if(n.c)I[id].c=n.c; if(n.d&&!I[id].d)I[id].d=n.d;
+    n.item=id;
+    return id;
+  }
+  function activeFlow(){
+    const f=FLOW&&FLOW.heroKey===S.me&&FLOW.flow?FLOW.flow:CUR&&CUR.flow;
+    if(!f||!Array.isArray(f.nodes)||!f.nodes.length)return null;
+    f.nodes.forEach(ensureFlowItem);
+    return f;
+  }
+  function stageCol(id){
+    if(I[id]&&I[id].boughtCol!=null)return I[id].boughtCol;
+    const f=activeFlow();
+    const api=I[id]&&I[id].api_id;
+    if(f&&api){const n=f.nodes.find(x=>x.id===api);if(n)return n.column;}
+    const sv=CUR&&CUR.items[id];
+    if(sv&&sv.buy)return sv.buy<540?0:sv.buy<1200?1:sv.buy<1800?2:3;
+    const t=I[id]?I[id].t:1;
+    return t>=4?3:t>=3?2:t>=2?1:0;
+  }
+  function nodeConf(n){
+    return (n.matches||0)>=800?'high':(n.matches||0)>=200?'mid':'low';
+  }
+  function laneSummary(){
+    if(!LANE||LANE.heroKey!==S.me||!LANE.rows||!LANE.rows.length)return null;
+    let w=0,net=0,deaths=0,damage=0,wr=0;
+    for(const r of LANE.rows){
+      const k=Math.max(1,r.sample||r.matches||1);
+      w+=k;net+=(r.net||0)*k;wr+=(r.wr||0)*k;
+      if(r.stats&&r.stats.deaths)deaths+=(r.stats.deaths.diff||0)*k;
+      if(r.stats&&r.stats.player_damage)damage+=(r.stats.player_damage.diff||0)*k;
+    }
+    if(!w)return null;
+    net/=w;deaths/=w;damage/=w;wr/=w;
+    return {net,deaths,damage,wr,sample:LANE.sample||0,confidence:LANE.confidence||'low',
+      hard:net<-220||deaths>.18};
+  }
+  function flowPick(f,col,used,wantDmg=false){
+    const nodes=f.nodes.filter(n=>n.column===col&&n.item&&!used.has(n.item)&&!S.bought.has(n.item));
+    nodes.sort((a,b)=>{
+      const ad=wantDmg&&isDmg(a.item)?1:0,bd=wantDmg&&isDmg(b.item)?1:0;
+      return (bd-ad)||((b.players||b.matches||0)-(a.players||a.matches||0))||((b.wr||0)-(a.wr||0));
+    });
+    return nodes[0]||null;
+  }
+  function adaptiveItem(n,col,why){
+    return {id:n.item,kind:'adaptive',now:col===S.stage,conf:nodeConf(n),
+      why:(why?why+' · ':'')+'берут в '+Math.round(100*(n.players||0)/Math.max(1,(activeFlow().reached||[])[col]||n.players||1))+'% забегов стадии, винрейт '+fmt(n.wr)+'% на '+Number(n.matches||0).toLocaleString('ru-RU')+' матчах'+(n.d?'. '+n.d:'')};
+  }
+  function flowComfort(f,col,used){
+    const wants=new Set(['extrastamina','extrahealth','grit','reactivebarrier','extraregen']);
+    const nodes=f.nodes.filter(n=>n.column===col&&n.item&&!used.has(n.item)&&!S.bought.has(n.item)&&
+      (wants.has(normName(n.name))||(I[n.item]&&I[n.item].c==='v')));
+    nodes.sort((a,b)=>(b.players||b.matches||0)-(a.players||a.matches||0));
+    return nodes[0]||null;
+  }
+  function counterCol(id){
+    const ph=phaseOf(id,CUR);
+    if(ph==='lane')return 0;if(ph==='mid')return 1;
+    return I[id]&&I[id].t>=4?3:2;
+  }
+  function addCounter(picks,used,foes,col,label){
+    if(!foes||!foes.length)return false;
+    const cs=counters(S.me?HB[S.me].ps[S.path].d:'spirit',analyze(foes),CUR,foes);
+    for(const c of cs){
+      if(!I[c.id]||used.has(c.id)||S.bought.has(c.id)||counterCol(c.id)!==col)continue;
+      used.add(c.id);
+      const sv=CUR&&CUR.items[c.id];
+      picks.push({id:c.id,kind:'counter',now:col===S.stage,single:foes.length===1,
+        conf:sv&&sv.matches>=MINM?'high':sv&&sv.matches>=60?'mid':'low',
+        why:'Точечно'+(label?' '+label:'')+': '+c.why+(foes.length===1?' Угроза от одного героя — бери, только если он реально мешает':'')});
+      return true;
+    }
+    return false;
+  }
+  function lateSurvival(f,used,main){
+    const burst=foesForPlan.filter(h=>h.burst).length;
+    if(burst<2&&!(main&&main.burst))return null;
+    const names=['Cheat Death','Ethereal Shift'];
+    for(const name of names){
+      const n=f.nodes.find(x=>normName(x.name)===normName(name)&&x.item&&!used.has(x.item)&&!S.bought.has(x.item));
+      if(n)return n;
+    }
+    return null;
+  }
+  let foesForPlan=[];
+  function adaptivePlan(me,path,foes){
+    const f=activeFlow();if(!f)return null;
+    foesForPlan=foes;
+    const used=new Set(S.bought), phases=[], lane=laneSummary();
+    const laneFoes=[S.laneFoe1,S.laneFoe2].filter(id=>id&&HB[id]).map(id=>HB[id]);
+    const main=S.mainThreat&&HB[S.mainThreat]?HB[S.mainThreat]:null;
+    const laneHard=!!(lane&&lane.hard)||(laneFoes.length>=2&&threats(analyze(laneFoes),laneFoes.length).some(t=>t.hi));
+    for(let col=0;col<4;col++){
+      if(col<S.stage)continue;
+      const picks=[];
+      if(col===0){
+        if(laneHard){
+          const comfort=flowComfort(f,0,used);
+          if(comfort){used.add(comfort.item);picks.push(adaptiveItem(comfort,0,'Комфорт на тяжёлой линии'));}
+          else addCounter(picks,used,laneFoes,0,laneFoes.length===1?'против '+laneFoes[0].n:'против линии');
+        }
+        const n1=flowPick(f,0,used,true);if(n1){used.add(n1.item);picks.push(adaptiveItem(n1,0,laneHard?'Добор урона после комфорта':''));}
+        if(picks.length<2){const n2=flowPick(f,0,used,true);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,0,''));}}
+      }else if(col===1){
+        for(let i=0;i<2;i++){const n=flowPick(f,1,used);if(!n)break;used.add(n.item);picks.push(adaptiveItem(n,1,''));}
+        if(main||foes.length)addCounter(picks,used,main?[main]:foes,1,main?'против '+main.n:'');
+      }else if(col===2){
+        const n1=flowPick(f,2,used);if(n1){used.add(n1.item);picks.push(adaptiveItem(n1,2,''));}
+        if(main||foes.length)addCounter(picks,used,main?[main]:foes,2,main?'против '+main.n:'');
+        if(picks.length<2){const n2=flowPick(f,2,used);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,2,''));}}
+      }else{
+        const dmg=flowPick(f,3,used,true);
+        if(dmg){used.add(dmg.item);picks.push(adaptiveItem(dmg,3,'Максимум урона'));}
+        const surv=lateSurvival(f,used,main);
+        if(surv){used.add(surv.item);picks.push(adaptiveItem(surv,3,'Ответ на взрывной урон'));}
+        else addCounter(picks,used,main?[main]:foes,3,main?'против '+main.n:'');
+        if(picks.length<2){const n2=flowPick(f,3,used);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,3,''));}}
+      }
+      if(col===1){picks.splice(3);}else if(col!==0){picks.splice(2);}
+      phases.push({col,...STAGES[col],items:picks});
+    }
+    return {phases,f,lane,laneHard,bought:S.bought.size,locked:(f.locked||[]).length};
+  }
+  function renderLane(A){
+    if(!S.laneFoe1||!LANE||LANE.heroKey!==S.me)return;
+    const sum=laneSummary(), nb=el('div','block');nb.append(el('h2','','Линия: точный матч 2×2'));
+    if(LANE.error){nb.append(el('p','hint',LANE.error+'.'));A.append(nb);return;}
+    if(!sum){nb.append(el('p','hint','По этой паре пока нет матчей на выбранных рангах. Опирайся на общую статистику.'));A.append(nb);return;}
+    const lv=REL[sum.confidence]||REL.unknown,p=el('div','lanebox');
+    p.append(el('b',null,HB[S.laneFoe1].n+(S.laneFoe2?' + '+HB[S.laneFoe2].n:'')+': '));
+    p.append('к 9-й минуте '+(sum.net>0?'+':'')+Math.round(sum.net)+' душ к соперникам, '+
+      (sum.deaths>0?'+':'')+fmt(sum.deaths)+' смертей и '+(sum.damage>0?'+':'')+Math.round(sum.damage)+' урона к среднему. '+
+      'Выборка '+LANE.matches+' пар, уверенность '+lv[1]+'.');
+    nb.append(p);
+    if(sum.confidence==='low')nb.append(el('p','hint','Данных мало: это подсказка, а не приговор матчапу.'));
+    nb.append(el('p','hint',LANE.note||''));
+    A.append(nb);
+  }
+  function renderAdaptive(A,AP){
+    const nb=el('div','block');nb.append(el('h2',null,'Адаптивный маршрут: что покупать сейчас'));
+    nb.append(el('p','src','Следующие покупки для '+HB[S.me].n+', а не весь инвентарь сразу. '+
+      (AP.bought?'Учтено отмеченных купленных предметов: '+AP.bought+'. ':'')+
+      'Цифры — реальные последовательности покупок на этих рангах; винрейт наблюдательный, не гарантия причинности.'));
+    if(AP.laneHard)nb.append(el('p','rec','Линия тяжёлая: в начале сначала 1 комфорт-предмет, затем урон. Это не повод собирать только защиту.'));
+    else if(S.laneFoe1)nb.append(el('p','rec','Линия без явного провала по данным: ранние слоты остаются под темп и урон, лишнюю защиту не навязываю.'));
+    AP.phases.forEach(ph=>{
+      const sec=el('div','phase'), head=el('div','phase-head');
+      head.append(el('h2',null,ph.title),el('span',null,ph.when+(ph.col===S.stage?' · сейчас':'')));
+      const ul=el('div','items');
+      if(ph.items.length)ph.items.forEach(x=>ul.append(itemRow(x)));
+      else ul.append(el('p','hint','Всё из этой стадии уже отмечено купленным. Открой следующую стадию или сними отметку.'));
+      sec.append(head,ul);nb.append(sec);
+    });
+    nb.append(el('p','hint','Контра заменяет flex-слот, а не ядро урона. Один враг становится поводом для контры только если выбран главной угрозой или стоит на твоей линии. «Сейчас» — твоя выбранная стадия.'));
+    A.append(nb);
+  }
+  function renderAbilities(A){
+    if(!ABIL||ABIL.heroKey!==S.me)return;
+    const nb=el('div','block');nb.append(el('h2',null,'Прокачка способностей: '+HB[S.me].n));
+    if(ABIL.error&&!((ABIL.max_first||[]).length||(ABIL.tree||[]).length)){nb.append(el('p','hint','Данные прокачки сейчас недоступны: '+ABIL.error+'.'));A.append(nb);return;}
+    const first=(ABIL.max_first||[]).filter(x=>x.id);
+    if(first.length){
+      const ul=el('ul','chips');
+      first.slice(0,3).forEach((x,i)=>{const li=el('li'),d=el('span');li.append(el('span','lvl'+(i===0?' ok':''),i===0?'максить первой':'вариант'));
+        d.append(el('b',null,x.name+': '),el('small',null,x.matches.toLocaleString('ru-RU')+' матчей, винрейт '+fmt(x.wr)+'%'));li.append(d);ul.append(li);});
+      nb.append(ul);
+    }
+    const all=(ABIL.tree||[]).filter(t=>t.abilities&&t.abilities.length);
+    const rich=all.filter(t=>t.abilities.length>=8).sort((a,b)=>b.matches-a.matches)[0];
+    const tree=rich||all.sort((a,b)=>b.abilities.length-a.abilities.length||b.matches-a.matches)[0];
+    if(tree){
+      nb.append(el('p','rec','Самый частый подробный порядок: '+tree.matches.toLocaleString('ru-RU')+' матчей'+(tree.time?', до последнего показанного очка в среднем '+Math.round(tree.time/60)+' мин':'')+'.'));
+      const box=el('div','abil');
+      tree.abilities.slice(0,10).forEach((x,i)=>{const s=el('span','step');s.append(el('b',null,x.name),el('span',null,' · '+(i>0&&x.id===tree.abilities[i-1].id?'ещё очко':'очко '+(i+1))));box.append(s);});
+      nb.append(box,el('p','hint','Первые очки важнее порядка поздних: на линии бери то, что помогает добивать и не умирать, а не строго копируй чужой тайминг. Если предметный путь другой, порядок способностей может отличаться.'));
+    }else nb.append(el('p','hint','Дерево прокачки пока недоступно.'));
+    A.append(nb);
+  }
+  function renderMatchReport(A){
+    if(!MATCH)return;
+    const R=MATCH, nb=el('div','mreport');
+    const head=el('div','phase-head');head.append(el('h2',null,'Разбор матча '+R.match_id),el('span',null,R.hero+' · '+(R.won===true?'победа':R.won===false?'поражение':'результат неизвестен')));
+    nb.append(head);
+    const g=el('div','grid2');
+    [['K/D/A',R.kills+'/'+R.deaths+'/'+R.assists],['Души',Number(R.net_worth).toLocaleString('ru-RU')],['Длительность',Math.floor(R.duration/60)+' мин'],['Уверенность',(REL[R.confidence]||REL.unknown)[1]]].forEach(([k,v])=>{const d=el('div');d.append(el('b',null,k+': '),document.createTextNode(v));g.append(d);});
+    nb.append(g);
+    if(R.benchmark&&R.benchmark.length){
+      const ul=el('ul','chips');R.benchmark.forEach(b=>{const li=el('li'),d=el('span');
+        li.append(el('span','lvl'+(b.net_diff<0?' hi':' ok'),(b.net_diff>0?'+':'')+b.net_diff+' душ'));d.append(el('b',null,b.phase+': '),el('small',null,'урон '+(b.damage_diff>0?'+':'')+b.damage_diff+' к среднему высокоранговому игроку'));li.append(d);ul.append(li);});
+      nb.append(ul);
+    }
+    if(R.recommendations&&R.recommendations.length){
+      const ul=el('ul','checks');R.recommendations.forEach(x=>{const li=el('li'),d=el('span');d.append(el('small',null,x));li.append(el('span','lvl hi','вывод'),d);ul.append(li);});nb.append(ul);
+    }
+    (R.phases||[]).forEach(ph=>{const p=el('p','buy');p.append(el('b',null,ph.label+' '+Math.floor(ph.start/60)+'–'+Math.floor(ph.end/60)+' мин: '),document.createTextNode('души '+ph.net_worth+', урон '+ph.damage+', смерти '+ph.deaths_in_phase+(ph.buys.length?'; куплено: '+ph.buys.map(x=>x.name).join(', '):'')));nb.append(p);});
+    if(R.death_rows&&R.death_rows.length){nb.append(el('p','buy', 'Смерти: '+R.death_rows.map(d=>Math.floor(d.t/60)+':'+String(d.t%60).padStart(2,'0')+' от '+d.killer).join('; ')));}
+    if(R.players&&R.players.length){
+      const det=el('details'),sum=el('summary','Все игроки матча');det.append(sum);
+      R.players.forEach(p=>{const line=el('p','buy');line.append(el('b',null,p.hero+' · '),document.createTextNode(p.kills+'/'+p.deaths+'/'+p.assists+', '+Number(p.net).toLocaleString('ru-RU')+' душ'));det.append(line);});
+      nb.append(det);
+    }
+    const close=el('button','ghost','Скрыть разбор');close.type='button';close.onclick=()=>{MATCH=null;renderAnswer();};
+    nb.append(close);A.append(nb);
+  }
+  function renderAnswer(){
+    const A=$('answer');A.textContent='';
+    if(!S.me){A.append(el('h2',null,'Билд'),el('p','note','Сначала выбери своего героя в сетке слева. Потом отметь врагов, и здесь появится порядок покупок.'));return;}
+    const me=HB[S.me], path=me.ps[S.path]||me.ps[0], foes=S.foes.map(id=>HB[id]);
+    CUR=(STATS&&STATS.heroKey===S.me)?STATS:null;
+    const F=formulaBuild(me,foes,CUR);
+    const R=buildFor(me,path,foes,CUR), TB=proBuild(me,foes,CUR,VAR.hero===S.me?VAR.id:null);
+    const AP=CUR?adaptivePlan(me,path,foes):null;
+
+    renderMatchReport(A);
+    renderLane(A);
+
+    // plan: where the damage comes from
+    const pl=el('div','block plan');
+    pl.append(el('h2',null,me.n+': основа билда'));
+    if(F) formulaPlan(pl,F,me,foes); else if(TB) topPlan(pl,TB,me); else {
+    const warn=el('p','warnbox');warn.append(el('b',null,'Это не билд игрока. '),CUR&&CUR.builds_error?CUR.builds_error+'. Билд собран по статистике покупок.':CUR?'На этих рангах не нашлось билдов, с которыми сыграно достаточно матчей, поэтому билд собран по статистике покупок. Попробуй ранги ниже в блоке «Данные».':'Статистика ещё не загрузилась.');pl.append(warn);
+    const base=el('p','src');
+    if(R.meta){base.append('Основа: что ',el('b',null,'реально покупают'),' на '+me.n+' игроки '+CUR.label+(CUR.window==='patch'?' после патча '+CUR.patch:' за '+CUR.days+' дней')+', '+CUR.hero.matches.toLocaleString('ru-RU')+' матчей. Стадия предмета взята по тому, когда его в среднем покупают.');}
+    else base.append('Основа: ручной путь героя. '+(statMsg||(CUR?'Матчей на этом герое слишком мало для своей основы.':'Статистика ещё не загрузилась.')));
+    pl.append(base);
+    if(R.meta&&CUR.window==='days'&&CUR.patch_tried)pl.append(el('p','rec','После патча '+CUR.patch+' матчей на этом герое пока мало, поэтому взяты '+CUR.days+' дней.'));
+    if(R.meta&&CUR.fallback)pl.append(el('p','rec','На рангах «'+CUR.asked+'» мало матчей на этом герое, поэтому взяты '+CUR.label+'.'));
+    if(CUR&&CUR.vs_error)pl.append(el('p','rec',CUR.vs_error+'. Контра подобрана без неё.'));
+    if(me.ps.length>1){
+      const seg=el('div','seg path');seg.setAttribute('role','group');seg.setAttribute('aria-label','Путь билда');
+      me.ps.forEach((p,i)=>{const b=el('button',null,p.n+(i===0?' · совет':''));b.type='button';b.id='path-'+i;b.setAttribute('aria-pressed',String(i===S.path));
+        b.onclick=()=>{S.path=i;touch();};seg.append(b);});
+      pl.append(seg);
+    }
+    const src=el('p','rec');src.append('Стиль: '+path.k+'. '+(R.meta?'Он поднимает предметы своей вкладки среди тех, что покупают на высоких рангах.':''));pl.append(src);
+    if(path.r)pl.append(el('p','rec',path.r));
+    if(CUR&&CUR.hero&&CUR.hero.matches)pl.append(el('p','rec','Винрейт героя на этих рангах: '+fmt(CUR.hero.wr)+'%.'));
+    }
+    A.append(pl);
+    if(AP)renderAdaptive(A,AP);
+
+    // patches
+    const pb=el('div','block');pb.append(el('h2',null,'Последние патчи: '+me.n));
+    if(P[me.id])pb.append(patchList(P[me.id].slice(-4))); else pb.append(el('p','hint','Героя в последних патчах не трогали.'));
+    A.append(pb);
+
+    // threats
+    const th=el('div','block');th.append(el('h2',null,'Чем опасны враги'));
+    if(!foes.length) th.append(el('p','note','Врагов пока нет, поэтому ниже только основа. Отметь врагов, и в билд добавятся контр-предметы.'));
+    else{
+      const sp=el('div','split'), pg=Math.round(R.T.share*100);
+      sp.setAttribute('role','img');sp.setAttribute('aria-label','Урон врагов: пули '+pg+'%, дух '+(100-pg)+'%');
+      const a=el('div','g','Пули '+pg+'%'), b=el('div','s','Дух '+(100-pg)+'%');a.style.width=pg+'%';b.style.width=(100-pg)+'%';
+      sp.append(a,b);th.append(sp);
+      const list=threats(R.T,foes.length), ul=el('ul','chips');
+      list.forEach(x=>{const li=el('li');li.append(el('span','lvl'+(x.hi?' hi':''),x.hi?'сильно':'есть'));const d=el('span');d.append(el('b',null,x.title+': '),el('small',null,x.text));li.append(d);ul.append(li);});
+      if(list.length)th.append(ul); else th.append(el('p','hint','Явных перекосов нет. Собирай ядро и смотри, кто именно тебя убивает.'));
+      const up=foes.filter(h=>trend(h.id)>0), down=foes.filter(h=>trend(h.id)<0);
+      if(up.length||down.length){
+        const p=el('p','hint');
+        if(up.length)p.append('Усилены в последних патчах: '+names(up)+'. ');
+        if(down.length)p.append('Ослаблены: '+names(down)+'.');
+        th.append(p);
+      }
+      if(CUR){const hot=foes.map(h=>[h,CUR.heroes[normName(h.n)]]).filter(x=>x[1]&&x[1].wr>=52).sort((a,b)=>b[1].wr-a[1].wr);
+        if(hot.length)th.append(el('p','hint','Высокий винрейт на этих рангах: '+hot.map(x=>x[0].n+' '+fmt(x[1].wr)+'%').join(', ')+'.'));}
+      if(foes.length<6) th.append(el('p','hint','Выбрано '+foes.length+' из 6 врагов. С полным составом совет точнее.'));
+    }
+    A.append(th);
+    if(F) renderMatchups(A,me,foes);
+    renderAbilities(A);
+
+    // phases
+    if(F) renderFormula(A,F,TB,!!AP); else if(TB) renderTopBuild(A,TB); else {
+    for(const [k,title,when] of PHASES){
+      const items=R.phases[k], sec=el('div','phase'), head=el('div','phase-head');
+      const sum=items.reduce((s,x)=>s+PRICE[I[x.id].t],0);
+      const dm=items.filter(x=>x.slot==='dmg').length, ct=items.filter(x=>x.kind==='counter').length;
+      head.append(el('h2',null,title),el('span',null,when+' · '+sum.toLocaleString('ru-RU')+' душ · урон '+dm+(ct?', контра '+ct:'')));
+      const ul=el('div','items');items.forEach(x=>ul.append(itemRow(x)));
+      sec.append(head,ul);A.append(sec);
+    }
+    if(R.spare.length){
+      const sec=el('div','phase spare'), head=el('div','phase-head');head.append(el('h2',null,'Если мешает конкретный враг'),el('span',null,'замена предмета без урона'));
+      const ul=el('div','items');R.spare.forEach(x=>ul.append(itemRow({id:x.id,kind:'counter',why:x.why,instead:x.instead,m:x.m})));
+      sec.append(head,ul);A.append(sec);
+    }
+    const notes=[];
+    R.skipped.forEach(x=>notes.push(I[x.id].n+' не нужен: «'+GROUPS[x.g].t.toLowerCase()+'» уже закрывает '+I[x.by].n+'.'));
+    if(R.dropped.length&&CUR)notes.push('Убраны, потому что на высоких рангах проигрывают: '+R.dropped.map(id=>I[id].n+' ('+fmt(CUR.items[id].delta)+' п.п., '+CUR.items[id].matches.toLocaleString('ru-RU')+' матчей)').join(', ')+'.');
+    if(notes.length){const nb=el('div','block');nb.append(el('h2',null,'Что не вошло и почему'));const ul=el('ul','chips');notes.forEach(t=>{const li=el('li');li.append(el('span','lvl','нет'),el('small',null,t));ul.append(li);});nb.append(ul);A.append(nb);}
+    }
+    if(!TB&&!F) A.append(el('p','hint','«Урон» — слоты, которые контра не трогает. «Мета» — предмет покупают в указанной доле игр на высоких рангах. «Контра» взята под этих врагов и занимает только слот без урона, а предмет-контра с уроном идёт в слот урона. Нажми на предмет, чтобы отметить его купленным.'));
+  }
+  function render(){renderBoard();renderChoices();renderGrid();renderAnswer();}
+
+  document.querySelectorAll('.mode button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;setHint('');renderBoard();});
+  $('q').addEventListener('input',renderGrid);
+  $('reset').onclick=()=>{S.me=null;S.foes=[];S.mode='me';S.path=0;S.laneAlly='';S.laneFoe1='';S.laneFoe2='';S.mainThreat='';S.stage=0;$('q').value='';setHint('');MATCH=null;touch();};
+  function optionalChanged(){
+    S.laneAlly=$('laneAlly').value;S.laneFoe1=$('laneFoe1').value;S.laneFoe2=$('laneFoe2').value;
+    save();renderChoices();renderAnswer();scheduleLane();
+  }
+  $('laneAlly').onchange=optionalChanged;
+  $('laneFoe1').onchange=optionalChanged;
+  $('laneFoe2').onchange=optionalChanged;
+  $('mainThreat').onchange=()=>{S.mainThreat=$('mainThreat').value;save();renderAnswer();};
+  $('stageSel').onchange=()=>{S.stage=Math.max(0,Math.min(3,Number($('stageSel').value)||0));save();renderAnswer();};
+  $('matchBtn').onclick=async()=>{
+    const id=$('matchId').value.trim(), acc=$('matchAccount').value.trim(), state=$('matchState');
+    if(!/^\d+$/.test(id)){state.textContent='Введи числовой ID завершённого матча.';return;}
+    $('matchBtn').disabled=true;state.textContent='Загружаю матч и сравниваю с высокими рангами.';
+    let out;
+    try{out=await api('/api/match',{match_id:id,account_id:acc,hero:S.me?HB[S.me].n:'',band:$('band').value});}
+    catch(e){out={error:'Приложение не отвечает. Запусти его заново.'};}
+    $('matchBtn').disabled=false;
+    if(out.error){MATCH=null;state.textContent=out.error;renderAnswer();return;}
+    MATCH=out;state.textContent='Матч разобран.';renderAnswer();
+    $('answer').scrollIntoView({behavior:'smooth',block:'start'});
+  };
+  load();render();
+
+  /* ---------- local app: patches and rank stats come from the Python server ---------- */
+  let P0=JSON.parse(JSON.stringify(P)), PI0=JSON.parse(JSON.stringify(PI));
+  let saved=[], app=null, poll=null;
+  let BYNAME=Object.fromEntries(Object.entries(I).map(([id,it])=>[normName(it.n),id]));
+  const status=t=>{$('updStatus').textContent=t||'';};
+  async function api(path,body){
+    const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    return r.json();
+  }
+  function cleanEntry(raw){
+    const out={heroes:{},items:{}}, k=v=>v>0?1:v<0?-1:0, s=(v,n)=>String(v==null?'':v).slice(0,n);
+    for(const [id,arr] of Object.entries(raw.heroes||{})){
+      if(!HB[id]||!Array.isArray(arr))continue;
+      const es=arr.filter(e=>e&&e.t).slice(0,4).map(e=>({k:k(Number(e.k)),t:s(e.t,300),so:s(e.so,300)}));
+      if(es.length)out.heroes[id]=es;
+    }
+    for(const [id,e] of Object.entries(raw.items||{})){ if(!I[id]||!e||!e.t)continue; out.items[id]={k:k(Number(e.k)),t:s(e.t,300)}; }
+    return out;
+  }
+  function applySaved(docs){
+    for(const k in P)delete P[k]; Object.assign(P,JSON.parse(JSON.stringify(P0)));
+    for(const k in PI)delete PI[k]; Object.assign(PI,JSON.parse(JSON.stringify(PI0)));
+    saved=docs.map(d=>({...d,...cleanEntry(d)}));
+    for(const d of saved){
+      const lab=String(d.label||d.date||'');
+      for(const [id,arr] of Object.entries(d.heroes)) (P[id]=P[id]||[]).push(...arr.map(e=>[lab,e.k,e.t,e.so]));
+      for(const [id,e] of Object.entries(d.items)) PI[id]=[e.k,lab+': '+e.t];
+    }
+  }
+  function renderSaved(){
+    const box=$('savedList');box.textContent='';
+    if(!saved.length)return;
+    box.append(el('p','label','Новые патчи'));
+    saved.slice().reverse().forEach(d=>{
+      const row=el('div','saved'), left=el('span');
+      left.append((d.label||'')+' · '+(d.ai?'героев: '+Object.keys(d.heroes).length+', предметов: '+Object.keys(d.items).length:'не разобран: нужен ключ OpenRouter'));
+      row.append(left);
+      if(/^https:\/\//.test(d.link||'')){const a=el('a',null,'текст патча');a.href=d.link;a.target='_blank';a.rel='noopener';row.append(a);}
+      box.append(row);
+    });
+  }
+  function renderRelease(){
+    const box=$('releaseBox'), title=$('releaseTitle'), date=$('releaseDate');
+    const ver=(app&&app.version)||(UPD&&UPD.current)||'';
+    let note='Версия приложения: '+ver;
+    if(UPD&&UPD.error) note+=' · проверка обновлений: '+UPD.error;
+    else if(UPD&&UPD.latest&&!UPD.has_update) note+=' · установлена последняя версия.';
+    if(app&&app.repo)note+=' · GitHub: '+app.repo;
+    $('appVer').textContent=note;
+    if(!UPD||!UPD.has_update){box.hidden=true;return;}
+    box.hidden=false;
+    title.textContent='Доступна версия '+UPD.latest;
+    const when=UPD.published?new Date(UPD.published).toLocaleDateString('ru-RU'):'';
+    date.textContent=when?('опубликовано '+when):'';
+    $('releaseNotes').textContent=(UPD.notes||'Описание изменений не указано.').trim();
+    const link=$('releaseLink');
+    if(/^https:\/\/github\.com\//.test(UPD.url||'')){link.href=UPD.url;link.hidden=false;}
+    else link.hidden=true;
+  }
+  async function checkRelease(force){
+    const btn=$('checkUpd');btn.disabled=true;
+    if(force)btn.textContent='Проверяю…';
+    try{UPD=await api('/api/release'+(force?'?force=1':''));renderRelease();}
+    catch(e){$('appVer').textContent='Не удалось проверить обновление приложения.';}
+    finally{btn.disabled=false;btn.textContent='Проверить обновление приложения';}
+  }
+  function applyState(st){
+    app=st;
+    $('band').value=st.band;
+    $('keyState').textContent=st.hasKey?'Ключ сохранён на этом компьютере. Новые патчи разбирает бесплатная модель.':'Ключа нет: новые патчи будут найдены, но без разбора. Статистика работает и без ключа.';
+    $('updNow').disabled=st.status.busy;
+    renderRelease();
+    applySaved(st.patches||[]);renderSaved();
+    if(st.status.busy)status(st.status.msg||'Обновляю данные.');
+    else if(st.status.errors&&st.status.errors.length)status('Обновлено с ошибками. '+st.status.errors.join('. ')+'.'+(st.status.next_update?' Следующая попытка сама в '+new Date(st.status.next_update*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+'.':''));
+    else if(st.status.last_update){const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+      status('Данные обновлены в '+hm(st.status.last_update)+(st.status.next_update?'. Следующее обновление само в '+hm(st.status.next_update):'')+'.');}
+    else status('');
+  }
+  function replaceInto(target,src){
+    if(Array.isArray(target)){target.length=0;target.push(...src);}
+    else{for(const k in target)delete target[k];Object.assign(target,src);}
+  }
+  async function loadGameData(){
+    let gd;
+    try{gd=await api('/api/data');}catch(e){return;}
+    if(gd.data){
+      const d=gd.data;
+      replaceInto(H,d.H);replaceInto(HB,Object.fromEntries(d.H.map(h=>[h.id,h])));
+      replaceInto(I,d.I);replaceInto(BASE,d.BASE);
+      P0=JSON.parse(JSON.stringify(d.P));PI0=JSON.parse(JSON.stringify(d.PI));
+    }
+    BYNAME=Object.fromEntries(Object.entries(I).map(([id,it])=>[normName(it.n),id]));
+    if(S.me&&!HB[S.me]){S.me=null;S.path=0;S.mode='me';}
+    S.foes=S.foes.filter(id=>HB[id]);
+    if(S.laneAlly&&!HB[S.laneAlly])S.laneAlly='';
+    if(S.laneFoe1&&!HB[S.laneFoe1])S.laneFoe1='';
+    if(S.laneFoe2&&!HB[S.laneFoe2])S.laneFoe2='';
+    if(S.mainThreat&&!HB[S.mainThreat])S.mainThreat='';
+    if(S.me&&!HB[S.me].ps[S.path])S.path=0;
+    applySaved((app&&app.patches)||[]);renderSaved();
+    const v=gd.version?'версия '+gd.version:'';
+    $('dataState').textContent=gd.source==='github'?'Данные героев: '+v+', загружены с GitHub.'
+      :gd.source==='copy'?'Данные героев: '+v+', сохранённая копия. Не удалось обновить: '+gd.error+'.'
+      :'Данные героев: встроенные в программу.'+(gd.error?' Не удалось загрузить с GitHub: '+gd.error+'.':'');
+    STATS=null;FLOW=null;LANE=null;ABIL=null;render();
+  }
+  async function refresh(){
+    try{
+      const st=await api('/api/state'), was=app&&app.status.busy;
+      applyState(st);renderAnswer();
+      if(st.status.busy){clearTimeout(poll);poll=setTimeout(refresh,2000);}
+      else if(was){await loadGameData();loadStats();}
+    }catch(e){status('Приложение не отвечает. Запусти его заново.');}
+  }
+  async function loadStats(){
+    const hero=S.me;
+    if(!hero){STATS=null;statMsg='';FLOW=null;LANE=null;ABIL=null;return;}
+    if(STATS&&STATS.heroKey===hero)return;
+    FLOW=null;FLOW_HERO=null;LANE=null;ABIL=null;
+    statMsg='Загружаю статистику высоких рангов.';renderAnswer();
+    let data;
+    try{data=await api('/api/stats?hero='+encodeURIComponent(HB[hero].n));}catch(e){data={error:'Статистика недоступна: приложение не отвечает.'};}
+    if(S.me!==hero)return;
+    if(data.error){STATS=null;statMsg=data.error+' Билд собран без неё.';}
+    else{
+      const items={};
+      for(const [k,v] of Object.entries(data.items||{})){
+        let id=BYNAME[k];
+        if(!id){ if(!v.name||!v.t||!v.c)continue; id='x_'+k; I[id]={n:String(v.name),c:v.c,t:v.t}; BYNAME[k]=id; }
+        if(v.api_id)I[id].api_id=v.api_id;
+        if(v.name)I[id].n=String(v.name);
+        if(v.d&&!I[id].d)I[id].d=v.d;
+        items[id]=v;
+      }
+      const idOf=(k,name,t,c)=>{let id=BYNAME[k]; if(!id){id='x_'+k;I[id]={n:String(name),c,t};BYNAME[k]=id;} return id;};
+      const builds=(data.builds||[]).map(b=>({...b,cats:b.cats.map(c=>({n:c.n,opt:c.opt,
+        items:c.items.filter(x=>x[2]&&x[3]).map(x=>({id:idOf(x[0],x[1],x[2],x[3]),sell:x[4]}))}))}));
+      const parts={};for(const [k,v] of Object.entries(data.parts||{})){const id=BYNAME[k];if(id)parts[id]=v.map(x=>BYNAME[x]).filter(Boolean);}
+      STATS={...data,items,builds,parts,heroKey:hero};statMsg='';
+    }
+    renderAnswer();
+    scheduleFlow();scheduleLane();loadAbilities();
+  }
+  function scheduleFlow(){
+    clearTimeout(flowTimer);
+    if(!S.me||!CUR||!S.bought.size){FLOW=null;FLOW_HERO=null;return;}
+    const hero=S.me, seq=++flowSeq;
+    flowTimer=setTimeout(async()=>{
+      const bought=[...S.bought].filter(id=>I[id]).map(id=>({name:I[id].n,column:stageCol(id),id:I[id].api_id}));
+      if(!bought.length)return;
+      let out;
+      try{out=await api('/api/flow',{hero:HB[hero].n,band:CUR.band,bought});}catch(e){return;}
+      if(seq!==flowSeq||S.me!==hero||!S.bought.size)return;
+      if(out&&out.flow){FLOW={heroKey:hero,band:out.band,flow:out.flow};FLOW_HERO=hero;renderAnswer();}
+    },420);
+  }
+  function scheduleLane(){
+    clearTimeout(laneTimer);
+    const hero=S.me, foes=[S.laneFoe1,S.laneFoe2].filter(Boolean);
+    if(!hero||!foes.length){LANE=null;if($('laneState'))$('laneState').textContent='';return;}
+    const seq=++laneSeq;
+    laneTimer=setTimeout(async()=>{
+      let out;
+      try{out=await api('/api/lane',{hero:HB[hero].n,lane_ally:S.laneAlly?HB[S.laneAlly].n:'',
+        lane_foes:foes.map(id=>HB[id].n),foes:S.foes.map(id=>HB[id].n),band:$('band').value});}
+      catch(e){out={error:'Линия недоступна: приложение не отвечает.',rows:[],confidence:'low'};}
+      if(seq!==laneSeq||S.me!==hero)return;
+      LANE={...out,heroKey:hero,foes:foes.join(',')};
+      const lv=REL[LANE.confidence]||REL.unknown;
+      $('laneState').textContent=LANE.error?LANE.error:LANE.rows&&LANE.rows.length
+        ?'Выборка '+LANE.matches+' пар, уверенность '+lv[1]+'.'+(LANE.confidence==='low'?' Не делай вывод только по ней.':'')
+        :'По этой паре пока нет матчей на выбранных рангах.';
+      renderAnswer();
+    },350);
+  }
+  async function loadAbilities(){
+    const hero=S.me;
+    if(!hero||(ABIL&&ABIL.heroKey===hero))return;
+    let out;
+    try{out=await api('/api/abilities?hero='+encodeURIComponent(HB[hero].n));}catch(e){return;}
+    if(S.me!==hero)return;
+    ABIL={...out,heroKey:hero};renderAnswer();
+  }
+  async function startUpdate(){
+    $('updNow').disabled=true;status('Проверяю новые патчи.');
+    const catalog={heroes:H.map(h=>({id:h.id,n:h.n,p:h.ps.map(p=>p.n+' ('+p.k+')').join(' / ')})),
+                   items:Object.entries(I).filter(([id])=>!id.startsWith('x_')).map(([id,it])=>({id,n:it.n}))};
+    try{await api('/api/update',{catalog});}catch(e){status('Приложение не отвечает. Запусти его заново.');return;}
+    clearTimeout(poll);poll=setTimeout(refresh,800);
+  }
+  $('updNow').onclick=startUpdate;
+  $('checkUpd').onclick=()=>checkRelease(true);
+  $('band').onchange=async()=>{try{applyState(await api('/api/settings',{band:$('band').value}));STATS=null;loadStats();}catch(e){status('Не удалось сохранить настройку.');}};
+  $('saveKey').onclick=async()=>{
+    try{applyState(await api('/api/settings',{key:$('orKey').value}));$('orKey').value='';if(app.hasKey)startUpdate();}
+    catch(e){status('Не удалось сохранить ключ.');}
+  };
+  // Сервер сам обновляет данные раз в 3 часа. Страница раз в минуту проверяет,
+  // не прошло ли обновление, и тогда пересчитывает билд. Отметки «куплено» остаются.
+  let seen=0;
+  setInterval(async()=>{
+    let st;
+    try{st=await api('/api/state');}catch(e){return;}
+    applyState(st);
+    if(st.status.busy) return;
+    if(seen&&st.status.last_update>seen){await loadGameData();loadStats();}
+    seen=st.status.last_update||seen;
+  },60000);
+  (async()=>{await loadGameData();await refresh();checkRelease(false);if(app){startUpdate();loadStats();}})();
+}
+</script>
+
+</body>
+</html>
