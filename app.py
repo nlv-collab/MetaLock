@@ -34,7 +34,7 @@ CACHE_FILE = os.path.join(DATA, "cache.json")
 LOG_FILE = os.path.join(DATA, "log.txt")
 GAME_DATA_URL = "https://raw.githubusercontent.com/nlv-collab/MetaLock/main/data.json"
 GAME_DATA_REPO = "nlv-collab/MetaLock"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 RELEASES_API = "https://api.github.com/repos/%s/releases/latest" % GAME_DATA_REPO
 RELEASE_TTL = 30 * 60
 LAST_PING = [time.time()]
@@ -190,27 +190,37 @@ def stat_value(v):
 
 
 def compact_props(props):
-    """Оставляем только короткие числовые свойства: по ним можно оценивать урон и выживаемость."""
+    """Оставляем только короткие числовые свойства: по ним можно оценивать урон и выживаемость.
+
+    API отдаёт свойства как {"BonusMoveSpeed": {"value": "2.0m", ...}}.
+    Служебные -1 у всех предметов (ChannelMoveSpeed и т.п.) не сохраняем,
+    иначе каждый предмет выглядит мобильным.
+    """
+    skip = {"AbilityCooldownBetweenCharge", "ChannelMoveSpeed"}
     out = {}
     for k, v in (props or {}).items():
-        if isinstance(v, (dict, list)):
+        raw = v.get("value") if isinstance(v, dict) else v
+        if raw is None or isinstance(raw, (dict, list, bool)):
             continue
-        try:
-            num = float(v)
-        except (TypeError, ValueError):
+        m = re.search(r"-?\d+(?:\.\d+)?", str(raw))
+        if not m:
             continue
-        out[str(k)[:40]] = round(num, 2)
+        num = float(m.group())
+        key = str(k)[:40]
+        if key in skip or num == 0:
+            continue
+        out[key] = round(num, 2)
     return out
 
 
 def assets(c):
     a = c["assets"]
-    if a.get("heroes") and a.get("v") == 4 and time.time() - a.get("t", 0) < ASSETS_TTL:
+    if a.get("heroes") and a.get("v") == 5 and time.time() - a.get("t", 0) < ASSETS_TTL:
         return a
     heroes = get_json(API + "/v1/assets/heroes")
     items = get_json(API + "/v1/assets/items")
     a = {
-        "v": 4, "parts": {},
+        "v": 5, "parts": {},
         "t": time.time(),
         "heroes": {norm(h["name"]): h["id"] for h in heroes if h.get("name") and "id" in h},
         "items": {}, "hero_meta": {},
@@ -465,7 +475,7 @@ def normalize_flow(raw, a):
                       "wr": round(100 * adj, 1) if isinstance(adj, (int, float)) else round(wr, 1),
                       "buy": int(r.get("avg_net_worth_at_buy") or 0),
                       "t": meta.get("t"), "c": meta.get("c"), "d": meta.get("d") or "",
-                      "a": meta.get("a") or 0,
+                      "a": meta.get("a") or 0, "props": meta.get("props") or {},
                       "kills": r.get("total_kills") or 0, "deaths": r.get("total_deaths") or 0})
     for r in raw.get("edges") or []:
         fn, tn = names.get(str(r.get("from_item_id"))), names.get(str(r.get("to_item_id")))
@@ -485,7 +495,7 @@ def flow_for(c, a, hero_id, q, locked=None):
     Предметы, купленные в одном слоте, не должны дублироваться."""
     locked = [(int(i), int(col)) for i, col in (locked or []) if str(i).isdigit() and 0 <= int(col) <= 3]
     sig = ",".join("%d:%d" % x for x in locked) or "base"
-    key = "flow2:%d:%s:%s" % (hero_id, q, sig)
+    key = "flow3:%d:%s:%s" % (hero_id, q, sig)
     hit = c["stats"].get(key)
     if hit and time.time() - hit.get("t", 0) < STATS_TTL:
         return hit["flow"]
@@ -908,7 +918,7 @@ def stats_for(hero_name, band):
         c = cache()
         key = "%s:%s" % (band, norm(hero_name))
         hit = c["stats"].get(key)
-        if hit and hit.get("v") == 9 and time.time() - hit.get("t", 0) < STATS_TTL:
+        if hit and hit.get("v") == 10 and time.time() - hit.get("t", 0) < STATS_TTL:
             return hit
         a = assets(c)
         hero_id = a["heroes"].get(norm(hero_name))
@@ -992,7 +1002,7 @@ def stats_for(hero_name, band):
         popular = hero_meta.get("popular") or {}
 
         _, _, label = band_info(used)
-        out = {"v": 9, "matchups": mu, "matchups_error": mu_error, "reliability": rel,
+        out = {"v": 10, "matchups": mu, "matchups_error": mu_error, "reliability": rel,
                "formula": {"k": SMOOTH_K, "w_share": 100, "w_gain": 10}, "parts": a.get("parts", {}),
                "builds": builds, "builds_error": builds_error, "t": time.time(), "band": used, "label": label,
                "asked": band_info(band)[2], "fallback": used != band, "days": STATS_DAYS,

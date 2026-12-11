@@ -27,7 +27,7 @@ class TempApp(unittest.TestCase):
 
     def assets(self):
         return {
-            "v": 4, "t": time.time(), "parts": {},
+            "v": 5, "t": time.time(), "parts": {},
             "heroes": {"mina": 63, "abrams": 6},
             "hero_meta": {
                 "63": {"id": 63, "name": "Mina", "popular": {}},
@@ -56,6 +56,18 @@ class HelpersTest(TempApp):
 
     def test_id_query_keeps_digits(self):
         self.assertEqual(app.id_query([63, "6", "x"]), "63,6")
+
+    def test_compact_props_reads_nested_values_and_skips_sentinels(self):
+        props = {
+            "BonusMoveSpeed": {"value": "2.0m"},
+            "BonusClipSizePercent": {"value": "30"},
+            "ChannelMoveSpeed": {"value": "-1"},
+            "AbilityUnitTargetLimit": {"value": "1"},
+            "Empty": {"value": "0"},
+        }
+        self.assertEqual(app.compact_props(props), {
+            "BonusMoveSpeed": 2.0, "BonusClipSizePercent": 30.0, "AbilityUnitTargetLimit": 1.0,
+        })
 
     def test_nearest_curve(self):
         curve = [{"t": 0}, {"t": 600}, {"t": 1200}]

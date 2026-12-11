@@ -135,6 +135,9 @@ h2{font-family:var(--display);font-weight:500;font-size:17px;letter-spacing:.06e
 .tag.k{border-color:var(--you);color:var(--you)}
 .warnbox{border:2px solid var(--foe);padding:10px 12px;color:var(--fg);margin:0 0 10px}
 .tag.dmg{border-color:var(--weapon);color:var(--weapon)}
+.tag.mob{border-color:var(--spirit);color:var(--spirit)}
+.tag.def{border-color:var(--vitality);color:var(--vitality)}
+.tag.ammo{border-color:var(--weapon);color:var(--weapon)}
 .item .pn.sub{color:var(--fg)}
 .item .pn.alt{color:var(--you)}
 .tag.up{border-color:var(--vitality);color:var(--vitality)}
@@ -541,7 +544,35 @@ const DMG = {lane:3,mid:3,late:2};
 const ALLOWED = {1:['lane','mid'],2:['lane','mid','late'],3:['mid','late'],4:['mid','late']};
 // Предметы во вкладках оружия и духа, которые сами урона не добавляют
 const UTILITY = new Set(['slowing_hex','knockdown','disarming_hex','suppressor','mystic_slow','silencer','quicksilver_reload','sprint_boots','extra_stamina']);
-const isDmg = id => !!I[id] && I[id].c!=='v' && !UTILITY.has(id);
+// Роль предмета по его реальным свойствам из Deadlock API, а не по вкладке магазина.
+// Это важно: Spiritual Overflow лежит в оружии, но даёт дух и лечение, а Dispel Magic —
+// выживаемость с активной мобильностью. Вкладки сами по себе вводят в заблуждение.
+const MOB_NAMES = new Set(['fleetfoot','enduringspeed','sprintboots','extrastamina','staminamastery',
+  'arcanesurge','kineticsash','warpstone','majesticleap','juggerknot','juggernaut']);
+const MOB_KEYS = ['BonusMoveSpeed','FloatMoveSpeed','BonusSprintSpeed','Stamina',
+  'StaminaCooldownReduction','SlideScale','AirMoveIncreasePercent','SlowResistancePercent',
+  'MoveWhileShootingSpeedPenaltyReductionPercent','MoveWhileZoomedSpeedPenaltyReductionPercent'];
+const OFF_KEYS = ['TechPower','WeaponPower','BaseAttackDamagePercent','BaseAttackDamagePercentBonus',
+  'BonusFireRate','BonusBulletSpeedPercent','BonusSpirit','TechPowerPercent','RicochetDamagePercent',
+  'BulletsBonusMagicDamage','MagicIncreasePerStack','DotHealthPercent','BuildUpPerShot',
+  'BulletArmorReduction','BonusSpiritLifesteal','AbilityLifestealPercentHero'];
+const SURV_KEYS = ['BonusHealth','BulletResist','TechResist','SpiritResist','OutOfCombatHealthRegen',
+  'BonusHealthRegen','HealOnActivate','DeathImmunityDuration','DamageThreshold','StatusResistancePercent',
+  'BulletArmorDamageReduction','TechArmorDamageReduction','HealthStealPctHero','MeleeResistPercent',
+  'BonusBarrier','Barrier','BulletShield','TechShield'];
+const AMMO_KEYS = ['BonusClipSizePercent','BonusClipSize','AmmoReloadPercent','AmmoPerSoul','MaxClipBonus',
+  'OverdriveClipDuration','NormalizedClipEmptySpeedIncrease','BurstFireShotsFromClipPercent','BonusClipPerKill'];
+function itemCats(id){
+  const it=I[id];if(!it)return {off:false,mob:false,surv:false};
+  const p=it.props||{};
+  const any=(keys,positive)=>keys.some(k=>{const v=Number(p[k]);return Number.isFinite(v)&&(positive?v>0:v!==0);});
+  const mob=MOB_NAMES.has(nkey(it.n))||any(MOB_KEYS,true);
+  const surv=any(SURV_KEYS,false);
+  const off=any(OFF_KEYS,true);
+  const ammo=any(AMMO_KEYS,true);
+  return {off,mob,surv,ammo};
+}
+const isDmg = id => itemCats(id).off;
 // Угрозы и предметы, которые их закрывают. Если угрозу уже закрывает предмет из основы,
 // отдельная контра не нужна. max: сколько предметов одной группы имеет смысл брать.
 const GROUPS = {
@@ -897,7 +928,8 @@ const F_CORE=.85, F_GAIN_MIN=-2, F_MAX_CTR=4, F_GLASS_FOES=3, F_EARLY=.25;
 const F_GLASS=['Glass Cannon'];
 const F_UTIL=new Set(['Slowing Hex','Knockdown','Silence Wave','Disarming Hex','Suppressor','Quicksilver Reload','Sprint Boots',
   'Extra Stamina','Slowing Bullets','Cold Front','Silencer','Mystic Slow']);
-const fDmg=id=>!!I[id]&&I[id].c!=='v'&&!F_UTIL.has(I[id].n);
+const fDmg=id=>!!I[id]&&itemCats(id).off;
+const fMob=id=>!!I[id]&&itemCats(id).mob;
 // угрозы: ключ, название, кто из врагов её создаёт, предметы против неё (по английским названиям)
 const F_THREATS=[
  ['spirit','Урон духом',f=>(f.s||0)>=2,['Spirit Shielding','Spirit Resilience',"Diviner's Kevlar",'Spellbreaker',"Enchanter's Emblem"]],
@@ -943,6 +975,11 @@ function formulaBuild(me,foes,st){
   const rest=pool.filter(id=>!core.has(id)).sort((a,b)=>sc(b)-sc(a));
   // 2. урон, 3. остальные слоты, 4. добор, если предметов без урона не хватило
   for(const id of rest){ if(fin.filter(x=>x.slot==='dmg').length>=dmgN) break; if(fDmg(id)&&!covered().has(id)) add(id,'meta',metaWhy(id)); }
+  // Мобильность — не роскошь: без неё герой не доживает до своего урона.
+  if(!fin.some(x=>fMob(x.id))){
+    const m=rest.find(id=>fMob(id)&&!covered().has(id));
+    if(m)add(m,'meta','Мобильность и выносливость: '+metaWhy(m));
+  }
   for(const id of rest){ if(fin.length>=SLOTS) break; if(!fDmg(id)&&!covered().has(id)) add(id,'meta',metaWhy(id)); }
   for(const id of rest){ if(fin.length>=SLOTS) break; if(!covered().has(id)) add(id,'meta',metaWhy(id)); }
   // 5. контра
@@ -1164,8 +1201,11 @@ if(typeof document!=='undefined'){
     b.append(el('span','sw '+it.c));
     const mid=el('span'), nm=el('span','nm');
     nm.append(el('span',null,it.n));
-    const sv=CUR&&CUR.items[x.id];
-    if(x.slot==='dmg')nm.append(el('span','tag dmg','урон'));
+    const sv=CUR&&CUR.items[x.id], cats=itemCats(x.id);
+    if(x.slot==='dmg'||cats.off)nm.append(el('span','tag dmg','урон'));
+    if(cats.mob)nm.append(el('span','tag mob','мобильность'));
+    if(cats.ammo)nm.append(el('span','tag ammo','боезапас'));
+    if(cats.surv)nm.append(el('span','tag def','защита'));
     if(x.kind==='counter')nm.append(el('span','tag c','контра'));
     if(x.kind==='meta')nm.append(el('span','tag k','мета'+(sv?' '+Math.round(sv.share*100)+'%':'')));
     if(x.kind==='core')nm.append(el('span','tag k','ядро'+(CUR&&CUR.items[x.id]?' '+Math.round(CUR.items[x.id].share*100)+'%':'')));
@@ -1339,6 +1379,7 @@ if(typeof document!=='undefined'){
     if(!id){id='x_'+k;I[id]={n:String(n.name),c:n.c||'w',t:n.t||1,a:n.a?1:0,d:n.d||''};BYNAME[k]=id;}
     if(n.id)I[id].api_id=n.id;
     if(n.t)I[id].t=n.t; if(n.c)I[id].c=n.c; if(n.d&&!I[id].d)I[id].d=n.d;
+    if(n.props&&Object.keys(n.props).length)I[id].props=n.props;
     n.item=id;
     return id;
   }
@@ -1375,13 +1416,95 @@ if(typeof document!=='undefined'){
     return {net,deaths,damage,wr,sample:LANE.sample||0,confidence:LANE.confidence||'low',
       hard:net<-220||deaths>.18};
   }
+  function statNode(id,col){
+    const sv=CUR&&CUR.items[id];if(!sv)return null;
+    return {item:id,column:col,matches:sv.matches||0,players:sv.matches||0,wr:sv.wr||0,d:sv.d||'',buy:sv.buy||0};
+  }
   function flowPick(f,col,used,wantDmg=false){
-    const nodes=f.nodes.filter(n=>n.column===col&&n.item&&!used.has(n.item)&&!S.bought.has(n.item));
-    nodes.sort((a,b)=>{
-      const ad=wantDmg&&isDmg(a.item)?1:0,bd=wantDmg&&isDmg(b.item)?1:0;
-      return (bd-ad)||((b.players||b.matches||0)-(a.players||a.matches||0))||((b.wr||0)-(a.wr||0));
-    });
+    let nodes=f.nodes.filter(n=>n.column===col&&n.item&&!used.has(n.item)&&!S.bought.has(n.item));
+    if(wantDmg)nodes=nodes.filter(n=>itemCats(n.item).off);
+    if(!nodes.length&&wantDmg&&CUR){
+      // Если в этом переходе статистики мало, добираем урон по реальным покупкам героя,
+      // но только предметы, которые в среднем покупают не позже нужной стадии.
+      nodes=Object.keys(CUR.items).filter(id=>CUR.items[id]&&itemCats(id).off&&
+        !used.has(id)&&!S.bought.has(id)&&stageCol(id)<=col).map(id=>statNode(id,col)).filter(Boolean);
+    }
+    nodes.sort((a,b)=>(Number(itemCats(b.item).off)-Number(itemCats(a.item).off))||
+      ((b.players||b.matches||0)-(a.players||a.matches||0))||((b.wr||0)-(a.wr||0)));
     return nodes[0]||null;
+  }
+  function hasMob(used){
+    return [...used].some(id=>I[id]&&itemCats(id).mob);
+  }
+  function mobilityPick(f,col,used){
+    // Для стрелковых героев Fleetfoot — понятная покупка на 9–20 минуте,
+    // даже если среднее время покупки в статистике позже. Не ждём финала.
+    const gunHero=S.me&&HB[S.me]&&(HB[S.me].g||0)>=(HB[S.me].s||0);
+    if(gunHero&&col>=1&&CUR){
+      const fid=Object.keys(CUR.items).find(id=>nkey(I[id].n)==='fleetfoot'&&!used.has(id)&&!S.bought.has(id));
+      if(fid)return statNode(fid,col);
+    }
+    const seen=new Set(), cand=[];
+    (f.nodes||[]).forEach(n=>{
+      if(n.column>Math.max(1,col)||!n.item||used.has(n.item)||S.bought.has(n.item)||!itemCats(n.item).mob||seen.has(n.item))return;
+      seen.add(n.item);cand.push({node:n,pure:MOB_NAMES.has(nkey(I[n.item].n)),pop:n.players||n.matches||0});
+    });
+    Object.keys((CUR&&CUR.items)||{}).forEach(id=>{
+      if(used.has(id)||S.bought.has(id)||seen.has(id)||!itemCats(id).mob)return;
+      const earlyMob=I[id]&&I[id].t<=2&&col>=1;
+      if(!earlyMob&&stageCol(id)>col)return;
+      seen.add(id);cand.push({node:statNode(id,col),pure:MOB_NAMES.has(nkey(I[id].n)),pop:(CUR.items[id].share||0)*100000});
+    });
+    cand.sort((a,b)=>(Number(b.pure)-Number(a.pure))||(b.pop-a.pop));
+    return cand[0]?cand[0].node:null;
+  }
+  function ammoCount(used){return [...used].filter(id=>I[id]&&itemCats(id).ammo).length;}
+  function ammoQuota(f){
+    const names=new Set((f.nodes||[]).filter(n=>n.column<=2&&n.item&&itemCats(n.item).ammo&&
+      (n.players||n.matches||0)>=500).map(n=>nkey(I[n.item].n)));
+    return Math.min(2,Math.max(1,names.size));
+  }
+  function ammoNeed(me,path,f){
+    if(!f)return false;
+    const gunHero=(me.g||0)>=(me.s||0)||path.d==='gun';
+    if(!gunHero)return false;
+    const nodes=f.nodes.filter(n=>n.column<=2&&n.item&&itemCats(n.item).ammo);
+    return nodes.some(n=>(n.players||n.matches||0)>=800)||
+      Object.keys((CUR&&CUR.items)||{}).some(id=>itemCats(id).ammo&&(CUR.items[id].share||0)>=.08);
+  }
+  function ammoPick(f,col,used){
+    const cols=[col,0,1,2].filter((v,i,a)=>a.indexOf(v)===i);
+    for(const c of cols){
+      const nodes=f.nodes.filter(n=>n.column===c&&n.item&&!used.has(n.item)&&!S.bought.has(n.item)&&
+        itemCats(n.item).ammo&&stageCol(n.item)<=col);
+      nodes.sort((a,b)=>((b.players||b.matches||0)-(a.players||a.matches||0)));
+      if(nodes[0])return nodes[0];
+    }
+    if(CUR){
+      const nodes=Object.keys(CUR.items).filter(id=>CUR.items[id]&&itemCats(id).ammo&&
+        !used.has(id)&&!S.bought.has(id)&&stageCol(id)<=col)
+        .sort((a,b)=>(CUR.items[b].score||0)-(CUR.items[a].score||0));
+      if(nodes[0])return statNode(nodes[0],col);
+    }
+    return null;
+  }
+  function addAmmo(f,col,used,picks,label){
+    if(ammoCount(used)>=ammoQuota(f))return false;
+    const node=ammoPick(f,col,used);if(!node)return false;
+    used.add(node.item);picks.push(adaptiveItem(node,col,label||'Хватает боезапаса на очередь, а не на 17 патронов'));
+    return true;
+  }
+  function addOffense(f,col,used,picks,n,label){
+    for(let i=0;i<n;i++){
+      const node=flowPick(f,col,used,true);if(!node)break;
+      used.add(node.item);picks.push(adaptiveItem(node,col,label||''));
+    }
+  }
+  function addMobility(f,col,used,picks,label){
+    if(hasMob(used))return false;
+    const node=mobilityPick(f,col,used);if(!node)return false;
+    used.add(node.item);picks.push(adaptiveItem(node,col,label||'Мобильность: не жертвуй ею ради защиты'));
+    return true;
   }
   function adaptiveItem(n,col,why){
     return {id:n.item,kind:'adaptive',now:col===S.stage,conf:nodeConf(n),
@@ -1431,6 +1554,7 @@ if(typeof document!=='undefined'){
     const laneFoes=[S.laneFoe1,S.laneFoe2].filter(id=>id&&HB[id]).map(id=>HB[id]);
     const main=S.mainThreat&&HB[S.mainThreat]?HB[S.mainThreat]:null;
     const laneHard=!!(lane&&lane.hard)||(laneFoes.length>=2&&threats(analyze(laneFoes),laneFoes.length).some(t=>t.hi));
+    const needAmmo=ammoNeed(me,path,f);
     for(let col=0;col<4;col++){
       if(col<S.stage)continue;
       const picks=[];
@@ -1440,27 +1564,38 @@ if(typeof document!=='undefined'){
           if(comfort){used.add(comfort.item);picks.push(adaptiveItem(comfort,0,'Комфорт на тяжёлой линии'));}
           else addCounter(picks,used,laneFoes,0,laneFoes.length===1?'против '+laneFoes[0].n:'против линии');
         }
-        const n1=flowPick(f,0,used,true);if(n1){used.add(n1.item);picks.push(adaptiveItem(n1,0,laneHard?'Добор урона после комфорта':''));}
-        if(picks.length<2){const n2=flowPick(f,0,used,true);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,0,''));}}
+        // Боезапас важнее второй защиты: на Mirage 17 патронов не хватает на очередь.
+        if(needAmmo)addAmmo(f,0,used,picks);
+        // Даже на тяжёлой линии после одного комфорта обязан быть урон.
+        addOffense(f,0,used,picks,laneHard?1:2,laneHard?'Добор урона после комфорта':'Темп и урон линии');
+        if(picks.length<2)addOffense(f,0,used,picks,2-picks.length,'');
       }else if(col===1){
-        for(let i=0;i<2;i++){const n=flowPick(f,1,used);if(!n)break;used.add(n.item);picks.push(adaptiveItem(n,1,''));}
-        if(main||foes.length)addCounter(picks,used,main?[main]:foes,1,main?'против '+main.n:'');
+        if(needAmmo)addAmmo(f,1,used,picks);
+        addOffense(f,1,used,picks,2,'Ядро урона середины');
+        addMobility(f,1,used,picks);
+        if((main||foes.length)&&picks.length<4)addCounter(picks,used,main?[main]:foes,1,main?'против '+main.n:'');
       }else if(col===2){
-        const n1=flowPick(f,2,used);if(n1){used.add(n1.item);picks.push(adaptiveItem(n1,2,''));}
-        if(main||foes.length)addCounter(picks,used,main?[main]:foes,2,main?'против '+main.n:'');
-        if(picks.length<2){const n2=flowPick(f,2,used);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,2,''));}}
+        if(needAmmo)addAmmo(f,2,used,picks);
+        addOffense(f,2,used,picks,2,'Урон для перехода в позднюю игру');
+        addMobility(f,2,used,picks);
+        if((main||foes.length)&&picks.length<4)addCounter(picks,used,main?[main]:foes,2,main?'против '+main.n:'');
       }else{
-        const dmg=flowPick(f,3,used,true);
-        if(dmg){used.add(dmg.item);picks.push(adaptiveItem(dmg,3,'Максимум урона'));}
+        addOffense(f,3,used,picks,2,'Максимум урона');
         const surv=lateSurvival(f,used,main);
-        if(surv){used.add(surv.item);picks.push(adaptiveItem(surv,3,'Ответ на взрывной урон'));}
-        else addCounter(picks,used,main?[main]:foes,3,main?'против '+main.n:'');
-        if(picks.length<2){const n2=flowPick(f,3,used);if(n2){used.add(n2.item);picks.push(adaptiveItem(n2,3,''));}}
+        if(surv&&picks.length<3){used.add(surv.item);picks.push(adaptiveItem(surv,3,'Ответ на взрывной урон'));}
+        else if((main||foes.length)&&picks.length<3)addCounter(picks,used,main?[main]:foes,3,main?'против '+main.n:'');
       }
-      if(col===1){picks.splice(3);}else if(col!==0){picks.splice(2);}
+      if(col===0)picks.splice(3);else if(col===1)picks.splice(4);else picks.splice(3);
       phases.push({col,...STAGES[col],items:picks});
     }
-    return {phases,f,lane,laneHard,bought:S.bought.size,locked:(f.locked||[]).length};
+    const audit={off:0,mob:0,surv:0,ammo:0,total:0};
+    const seen=new Set([...S.bought]);
+    phases.forEach(ph=>ph.items.forEach(x=>seen.add(x.id)));
+    seen.forEach(id=>{if(!I[id])return;const c=itemCats(id);audit.total++;
+      if(c.off)audit.off++;if(c.mob)audit.mob++;if(c.surv)audit.surv++;if(c.ammo)audit.ammo++;});
+    audit.quota=needAmmo?2:0;
+    return {phases,f,lane,laneHard,bought:S.bought.size,locked:(f.locked||[]).length,
+      audit,needAmmo};
   }
   function renderLane(A){
     if(!S.laneFoe1||!LANE||LANE.heroKey!==S.me)return;
@@ -1492,6 +1627,14 @@ if(typeof document!=='undefined'){
       else ul.append(el('p','hint','Всё из этой стадии уже отмечено купленным. Открой следующую стадию или сними отметку.'));
       sec.append(head,ul);nb.append(sec);
     });
+    if(AP.audit){
+      const a=AP.audit, q=el('p','rec','Боевой баланс плана: урон '+a.off+', мобильность '+a.mob+
+        (AP.needAmmo?', боезапас '+a.ammo:'')+', защита '+a.surv+'.');
+      if(AP.needAmmo&&a.ammo<2)q.append(el('b',null,' Боезапаса пока '+(a.ammo||0)+' из 2: к середине докупи второй магазин или перезарядку.'));
+      if(!a.mob)q.append(el('b',null,' Мобильности в плане нет — добавь Fleetfoot или Enduring Speed.'));
+      if(a.off<2)q.append(el('b',null,' Урона мало: не заменяй им защиту.'));
+      nb.append(q);
+    }
     nb.append(el('p','hint','Контра заменяет flex-слот, а не ядро урона. Один враг становится поводом для контры только если выбран главной угрозой или стоит на твоей линии. «Сейчас» — твоя выбранная стадия.'));
     A.append(nb);
   }
@@ -1794,6 +1937,7 @@ if(typeof document!=='undefined'){
         if(v.api_id)I[id].api_id=v.api_id;
         if(v.name)I[id].n=String(v.name);
         if(v.d&&!I[id].d)I[id].d=v.d;
+        if(v.props&&Object.keys(v.props).length)I[id].props=v.props;
         items[id]=v;
       }
       const idOf=(k,name,t,c)=>{let id=BYNAME[k]; if(!id){id='x_'+k;I[id]={n:String(name),c,t};BYNAME[k]=id;} return id;};
